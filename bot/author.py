@@ -631,6 +631,14 @@ def strip_wrappers(md: str) -> str:
     md = clean_ascii_tables(md)
     md = clean_markdown_math(md)
     md = md.replace("→", "->").strip() + "\n"
+    # Drop dangling truncated trailing lines (e.g. unfinished '> [!tip] Anthrop')
+    lines = md.rstrip().splitlines()
+    while lines and (
+        (lines[-1].strip().startswith("> [!") and not any(lines[-1].strip().endswith(p) for p in (".", "!", "?", "]", ":")))
+        or lines[-1].strip() == ">"
+    ):
+        lines.pop()
+    md = "\n".join(lines).strip() + "\n"
     if summary_block:
         md = summary_block + "\n\n" + md
     return md
@@ -1041,28 +1049,43 @@ def _author_codex_cli(system: str, user: str, *, max_tokens: int = 8000,
     )
 
 
+_GEMINI_COOLDOWN: dict[tuple[str, str], float] = {}
+_GEMINI_COOLDOWN_LOCK = None
+
+
+def _get_cooldown_lock():
+    global _GEMINI_COOLDOWN_LOCK
+    if _GEMINI_COOLDOWN_LOCK is None:
+        import threading
+        _GEMINI_COOLDOWN_LOCK = threading.Lock()
+    return _GEMINI_COOLDOWN_LOCK
+
+
 def _author_gemini(system: str, user: str, *, max_tokens: int = 8000,
                    cost_sink: Optional[dict] = None,
                    tools: Optional[list] = None,
-                   key_offset: int = 0) -> str:
+                   key_offset: int = 0,
+                   response_mime_type: Optional[str] = None,
+                   timeout_sec: int = 120) -> str:
     """Invoke the Gemini API directly via HTTP request with currently active production models.
 
-    Active production cascade:
-      1. Primary:   gemini-3.6-flash
-      2. Secondary: gemini-3.5-flash-lite
-      3. Tertiary:  gemini-3.5-flash
+    Active production cascade (verified live):
+      1. Primary:   gemini-3-flash-preview
+      2. Secondary: gemini-3.1-flash-lite
+      3. Tertiary:  gemini-3.1-flash-lite-preview
+      4. Backup:    gemini-flash-lite-latest / gemini-flash-latest
     """
     import requests
     import time
     from bot.config import GEMINI_API_KEY, GEMINI_API_KEYS, AUTHORING_MODEL
     
-    # Active production endpoints only to guarantee 0% 404 rate
+    # Active production endpoints only (prevents 404/deprecated-model failures)
     active_models = [
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash",
-        "gemini-3.6-flash",
-        "gemini-3.7-flash",
-        "gemini-3.8-flash",
+        "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite",
+        "gemini-3.1-flash-lite-preview",
+        "gemini-flash-lite-latest",
+        "gemini-flash-latest",
     ]
     
     models_to_try = []
@@ -1082,91 +1105,111 @@ def _author_gemini(system: str, user: str, *, max_tokens: int = 8000,
         keys_to_try = keys_to_try[start_idx:] + keys_to_try[:start_idx]
 
 
+    now_ts = time.time()
+    lock = _get_cooldown_lock()
+    with lock:
+        cooled_pairs = {k for k, exp in _GEMINI_COOLDOWN.items() if exp > now_ts}
+
     last_err = None
-    for api_key in keys_to_try:
-        for model in models_to_try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-            
-            payload = {
-                "contents": [
-                    {
-                        "role": "user",
-                        "parts": [{"text": user}]
+    for ignore_cooldown in (False, True):
+        for api_key in keys_to_try:
+            for model in models_to_try:
+                if not ignore_cooldown and (api_key, model) in cooled_pairs:
+                    continue
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+                
+                payload = {
+                    "contents": [
+                        {
+                            "role": "user",
+                            "parts": [{"text": user}]
+                        }
+                    ],
+                    "systemInstruction": {
+                        "parts": [{"text": system}]
+                    },
+                    "generationConfig": {
+                        "maxOutputTokens": max_tokens,
+                        "temperature": 0.3,
+                        **({"responseMimeType": response_mime_type} if response_mime_type else {}),
                     }
-                ],
-                "systemInstruction": {
-                    "parts": [{"text": system}]
-                },
-                "generationConfig": {
-                    "maxOutputTokens": max_tokens,
-                    "temperature": 0.3
                 }
-            }
-            if tools:
-                payload["tools"] = tools
-            
-            headers = {"Content-Type": "application/json"}
-            
-            for attempt in range(1, 3):
-                try:
-                    resp = requests.post(url, json=payload, headers=headers, timeout=120)
-                    if resp.status_code == 200:
-                        data = resp.json()
-                        text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-                        if not text:
-                            raise RuntimeError("Gemini returned an empty response")
-                            
-                        if cost_sink is not None:
-                            cost_sink["authoring_model"] = model
-                            usage = data.get("usageMetadata", {})
-                            cost_sink["tokens_in"] = (
-                                cost_sink.get("tokens_in", 0) + int(usage.get("promptTokenCount", 0))
-                            )
-                            cost_sink["tokens_out"] = (
-                                cost_sink.get("tokens_out", 0) + int(usage.get("candidatesTokenCount", 0))
-                            )
-                        return text
-                    elif (resp.status_code in (400, 429)) and "tools" in payload and any(err_tok in resp.text.casefold() for err_tok in ("tool", "search", "credit", "billing", "prepaid")):
-                        # Fallback without tools if endpoint/key lacks prepaid search grounding credits
-                        print(f"[author] gemini {model} returned {resp.status_code} with tools, retrying without tools...", flush=True)
-                        p_no_tools = dict(payload)
-                        p_no_tools.pop("tools", None)
-                        r2 = requests.post(url, json=p_no_tools, headers=headers, timeout=120)
-                        if r2.status_code == 200:
-                            data = r2.json()
-                            text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-                            if text:
-                                if cost_sink is not None:
-                                    cost_sink["authoring_model"] = model
-                                    usage = data.get("usageMetadata", {})
-                                    cost_sink["tokens_in"] = (
-                                        cost_sink.get("tokens_in", 0) + int(usage.get("promptTokenCount", 0))
-                                    )
-                                    cost_sink["tokens_out"] = (
-                                        cost_sink.get("tokens_out", 0) + int(usage.get("candidatesTokenCount", 0))
-                                    )
-                                return text
-                        raise RuntimeError(f"HTTP {resp.status_code}: {resp.text}")
-                    elif resp.status_code in (404, 503, 429):
-                        raise RuntimeError(f"HTTP {resp.status_code}: {resp.text}")
-                    else:
-                        raise RuntimeError(f"HTTP {resp.status_code}: {resp.text}")
-                except Exception as exc:
-                    last_err = exc
-                    error_msg = str(exc).casefold()
-                    
-                    # Fall over immediately to next model or next API key for rate limits, blocked keys, or unavailable errors
-                    if any(err_token in error_msg for err_token in ("403", "404", "503", "429", "permission_denied", "api_key_service_blocked", "resource_exhausted", "quota", "not found", "unavailable")):
-                        print(f"[author] gemini {model} (key ...{api_key[-6:]}) rate limited ({exc}); rotating key/model", flush=True)
-                        time.sleep(0.5)
-                        break
+                if tools:
+                    payload["tools"] = tools
+                
+                headers = {"Content-Type": "application/json"}
+                
+                for attempt in range(1, 3):
+                    try:
+                        resp = requests.post(url, json=payload, headers=headers, timeout=timeout_sec)
+                        if resp.status_code == 200:
+                            data = resp.json()
+                            cands = data.get("candidates") or []
+                            parts = (cands[0].get("content") or {}).get("parts", []) if cands else []
+                            non_thought = [p.get("text", "") for p in parts if p.get("text") and not p.get("thought")]
+                            all_texts = [p.get("text", "") for p in parts if p.get("text")]
+                            text = "\n".join(non_thought or all_texts).strip()
+                            if not text:
+                                raise RuntimeError("Gemini returned an empty response")
+                                
+                            if cost_sink is not None:
+                                cost_sink["authoring_model"] = model
+                                usage = data.get("usageMetadata", {})
+                                cost_sink["tokens_in"] = (
+                                    cost_sink.get("tokens_in", 0) + int(usage.get("promptTokenCount", 0))
+                                )
+                                cost_sink["tokens_out"] = (
+                                    cost_sink.get("tokens_out", 0) + int(usage.get("candidatesTokenCount", 0))
+                                )
+                            return text
+                        elif (resp.status_code in (400, 429)) and "tools" in payload and any(err_tok in resp.text.casefold() for err_tok in ("tool", "search", "credit", "billing", "prepaid")):
+                            # Fallback without tools if endpoint/key lacks prepaid search grounding credits
+                            print(f"[author] gemini {model} returned {resp.status_code} with tools, retrying without tools...", flush=True)
+                            p_no_tools = dict(payload)
+                            p_no_tools.pop("tools", None)
+                            r2 = requests.post(url, json=p_no_tools, headers=headers, timeout=timeout_sec)
+                            if r2.status_code == 200:
+                                data = r2.json()
+                                text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                                if text:
+                                    if cost_sink is not None:
+                                        cost_sink["authoring_model"] = model
+                                        usage = data.get("usageMetadata", {})
+                                        cost_sink["tokens_in"] = (
+                                            cost_sink.get("tokens_in", 0) + int(usage.get("promptTokenCount", 0))
+                                        )
+                                        cost_sink["tokens_out"] = (
+                                            cost_sink.get("tokens_out", 0) + int(usage.get("candidatesTokenCount", 0))
+                                        )
+                                    return text
+                            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text}")
+                        elif resp.status_code in (404, 503, 429):
+                            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text}")
+                        else:
+                            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text}")
+                    except Exception as exc:
+                        last_err = exc
+                        error_msg = str(exc).casefold()
                         
-                    wait = 3 * attempt
-                    print(f"[author] gemini {model} attempt {attempt}/2 failed: {exc}; waiting {wait}s", flush=True)
-                    if attempt < 2:
-                        time.sleep(wait)
-            else:
-                continue
+                        # Cache rate-limited/unavailable (key, model) pairs so future requests fail over in 0ms
+                        if any(err_token in error_msg for err_token in ("403", "404", "503", "429", "permission_denied", "api_key_service_blocked", "resource_exhausted", "quota", "not found", "unavailable")):
+                            ttl = 300.0 if ("429" in error_msg or "quota" in error_msg or "404" in error_msg) else 45.0
+                            with lock:
+                                _GEMINI_COOLDOWN[(api_key, model)] = time.time() + ttl
+                            print(f"[author] gemini {model} (key ...{api_key[-6:]}) rate limited ({exc}); rotating key/model", flush=True)
+                            break
+                        if "timed out" in error_msg or "timeout" in error_msg:
+                            with lock:
+                                _GEMINI_COOLDOWN[(api_key, model)] = time.time() + 45.0
+                            print(f"[author] gemini {model} attempt {attempt}/2 timed out; rotating key/model", flush=True)
+                            break
+                            
+                        wait = 3 * attempt
+                        print(f"[author] gemini {model} attempt {attempt}/2 failed: {exc}; waiting {wait}s", flush=True)
+                        if attempt < 2:
+                            time.sleep(wait)
+        if not cooled_pairs:
+            break
                 
     raise RuntimeError(f"Gemini authoring failed across {len(keys_to_try)} API keys and {len(models_to_try)} models. Last error: {last_err}")
 
@@ -1547,14 +1590,17 @@ def author_cheatsheet(transcript_path: Path, *, title_hint: Optional[str] = None
         base_prompt if system_override
         else _compose_system_prompt(base_prompt, CHEATSHEET_FEATURE_SNIPPETS, features)
     )
-    # Dynamically scale LLM token budget based on video duration
-    dur_m = (duration_seconds / 60.0) if duration_seconds else 15.0
-    if dur_m <= 30.0:
-        base_budget = 3500
-    elif dur_m <= 90.0:
-        base_budget = 5000
+    # Dynamically scale LLM token budget based on video duration or article mode
+    if not duration_seconds:
+        base_budget = 8192
     else:
-        base_budget = 7000
+        dur_m = duration_seconds / 60.0
+        if dur_m <= 30.0:
+            base_budget = 4500
+        elif dur_m <= 90.0:
+            base_budget = 6500
+        else:
+            base_budget = 8192
 
     max_out = base_budget + (1500 if features else 0)
     raw = _author(

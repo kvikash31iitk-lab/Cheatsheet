@@ -793,7 +793,7 @@ function GenerateForm() {
                   borderRadius: 3,
                 }}
               >
-                {formatDuration(preview.duration_seconds)}
+                {preview.duration_seconds > 0 ? formatDuration(preview.duration_seconds) : 'Lecture'}
               </div>
             </div>
             <div style={{ flex: 1, minWidth: 0 }}>
@@ -972,8 +972,7 @@ function GenerateForm() {
                 }}
               >
                 Today's free {kind === 'cheatsheet' ? 'cheatsheets' : 'book notes'}{' '}
-                are used. This {Math.round(preview.duration_seconds / 60)}-min
-                video would cost <b>₹{(cost / 100).toFixed(0)}</b> from your
+                are used. This {preview.duration_seconds > 0 ? `${Math.round(preview.duration_seconds / 60)}-min ` : ''}video would cost <b>₹{(cost / 100).toFixed(0)}</b> from your
                 wallet (you have ₹{(walletPaise / 100).toFixed(2)}).{' '}
                 <a
                   href="/wallet"

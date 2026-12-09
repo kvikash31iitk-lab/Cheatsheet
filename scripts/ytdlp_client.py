@@ -70,6 +70,7 @@ class YtDlpFailureKind(str, Enum):
     GEO_RESTRICTED = "geo_restricted"
     NETWORK = "network"
     CONFIGURATION = "configuration"
+    PROXY_EXHAUSTED = "proxy_exhausted"
     INVALID_RESPONSE = "invalid_response"
     UNKNOWN = "unknown"
 
@@ -442,6 +443,18 @@ def _classify_failure(output: str) -> YtDlpFailureKind:
     if any(
         marker in message
         for marker in (
+            "402 payment required",
+            "tunnel connection failed: 402",
+            "bandwidth limit reached",
+            "bandwidthlimit",
+            "x-webshare-error: 402",
+        )
+    ):
+        return YtDlpFailureKind.PROXY_EXHAUSTED
+
+    if any(
+        marker in message
+        for marker in (
             "temporary failure in name resolution",
             "name or service not known",
             "connection refused",
@@ -513,6 +526,10 @@ def _public_message(kind: YtDlpFailureKind, operation: str) -> str:
         ),
         YtDlpFailureKind.CONFIGURATION: (
             "The YouTube download proxy is unavailable. Contact an administrator."
+        ),
+        YtDlpFailureKind.PROXY_EXHAUSTED: (
+            "The configured download proxy has exhausted its bandwidth limit (HTTP 402). "
+            "Please renew or upgrade the proxy bandwidth."
         ),
         YtDlpFailureKind.INVALID_RESPONSE: (
             "YouTube returned incomplete video information. Please try again."
@@ -656,6 +673,7 @@ def run_ytdlp(
     retryable_route_failures = {
         YtDlpFailureKind.RATE_LIMITED,
         YtDlpFailureKind.NETWORK,
+        YtDlpFailureKind.PROXY_EXHAUSTED,
     }
 
     for route_index, proxy in enumerate(routes):

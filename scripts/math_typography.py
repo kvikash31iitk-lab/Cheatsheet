@@ -189,6 +189,11 @@ def sanitize_math_typography(text: str) -> str:
         return f"__CODE_BLOCK_{len(code_blocks)-1}__"
     text = re.sub(r"`[^`]+`", save_code, text)
 
+    # 0b. Clean residual LaTeX environment tags and table markers
+    text = re.sub(r'\\?begin\{(?:array|matrix|aligned)\}(\{[^}]*\})?', '', text)
+    text = re.sub(r'\\?end\{(?:array|matrix|aligned)\}', '', text)
+    text = re.sub(r'\\?(?:hline|cline\{[^}]*\})', '', text)
+
     # 1. Pre-decode HTML entities and strip math dollar delimiters
     text = html.unescape(str(text))
     text = text.replace("$$", " ").replace("$", "")

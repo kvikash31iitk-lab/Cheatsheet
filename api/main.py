@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import os
 import sys
@@ -22,6 +23,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal, Optional
+
+logger = logging.getLogger(__name__)
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -137,6 +140,7 @@ from api.admin import router as admin_router  # noqa: E402
 from api.playlist_routes import router as playlist_router  # noqa: E402
 from api.upsc_routes import router as upsc_router  # noqa: E402
 from api.doc_routes import doc_router  # noqa: E402
+from api.studio_routes import studio_router  # noqa: E402
 from api.youtube_urls import validate_public_youtube_url  # noqa: E402
 
 
@@ -732,6 +736,7 @@ app.include_router(admin_router)
 app.include_router(upsc_router)
 app.include_router(playlist_router)
 app.include_router(doc_router)
+app.include_router(studio_router)
 
 
 
@@ -1104,7 +1109,7 @@ async def library(
 
 class CreateRequest(BaseModel):
     url: str = Field(..., min_length=10)
-    kind: Literal["cheatsheet", "cheatsheet_refined", "book", "mcq", "structured_notes"]
+    kind: Literal["cheatsheet", "cheatsheet_refined", "book", "mcq", "structured_notes"] = "cheatsheet_refined"
     # Opt-in PDF enhancements. Each string is a short flag; unknown values
     # are silently dropped server-side (forward-compat with newer clients).
     # Empty list = the legacy/default PDF (no enhancements). See author.py
@@ -1183,7 +1188,7 @@ async def preview(
         out = dict(_PREVIEW_CACHE[url])
     else:
         try:
-            meta = await asyncio.to_thread(fetch_metadata, url)
+            meta = await asyncio.to_thread(fetch_metadata, url, allow_ytdlp=False)
         except YtDlpError as exc:
             raise HTTPException(502, exc.public_message) from None
         except Exception:
@@ -1259,10 +1264,12 @@ async def create_generation(
     # clients that submit features in different orders.
     norm_features = _normalize_features(req.features)
 
+    # Cheatsheet Refined is now the mandatory default
+    resolved_kind = "cheatsheet_refined" if req.kind in ("cheatsheet", "cheatsheet_refined", "") else req.kind
     gen = Generation(
         id=uuid.uuid4().hex,
         user_id=user.id,
-        kind=req.kind,
+        kind=resolved_kind,
         url=url,
         status="queued",
         progress=0.0,
@@ -1336,6 +1343,42 @@ async def create_new_engine_generation(
     await s.refresh(gen)
 
     bg.add_task(_run_new_engine_job, gen.id)
+    return {"id": gen.id}
+
+
+class ArticleGenerateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=500)
+    url: str = Field("", max_length=2000)
+    content: str = Field(..., min_length=20)
+    kind: str = "cheatsheet_refined"
+    features: list[str] = Field(default_factory=list)
+
+
+@app.post("/api/article/generate")
+async def create_article_generation(
+    req: ArticleGenerateRequest,
+    bg: BackgroundTasks,
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    """Queue a cheatsheet generation job from webpage article or selected text."""
+    gen = Generation(
+        id=uuid.uuid4().hex,
+        user_id=user.id,
+        kind="cheatsheet_refined",
+        url=req.url or "https://web.article/local",
+        title=req.title,
+        status="queued",
+        step="Queued for AI summarization",
+        progress=0.0,
+        was_free=True,
+        cost_paise=0,
+    )
+    s.add(gen)
+    await s.commit()
+    await s.refresh(gen)
+
+    bg.add_task(_run_article_job, gen.id, req.content, req.title, req.url or "", req.kind)
     return {"id": gen.id}
 
 
@@ -1511,6 +1554,44 @@ async def download_job_pdf(
     return await get_pdf(job_id=job_id, inline=False, user=user, s=s)
 
 
+@app.get("/api/jobs/{job_id}/docx")
+async def download_job_docx(
+    job_id: str,
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(get_session),
+) -> FileResponse:
+    """Download editable Word DOCX for the generated notes."""
+    result = await s.execute(select(Generation).where(Generation.id == job_id))
+    gen = result.scalar_one_or_none()
+    if not gen:
+        raise HTTPException(404, "job not found")
+    if gen.user_id != user.id and not user.is_admin:
+        raise HTTPException(403, "not your job")
+
+    work_dir = WORK_ROOT / job_id
+    docx_path = work_dir / "output.docx"
+
+    if not docx_path.exists():
+        md_path = work_dir / "output.md"
+        if not md_path.exists() and gen.markdown:
+            work_dir.mkdir(parents=True, exist_ok=True)
+            md_path.write_text(gen.markdown, encoding="utf-8")
+        if md_path.exists():
+            from scripts.convert_markdown_to_docx import markdown_to_docx
+            await asyncio.to_thread(markdown_to_docx, md_path, docx_path, gen.title or "Cheatsheet")
+        else:
+            raise HTTPException(404, "Document notes not found")
+
+    safe = "".join(c if c.isalnum() or c in " ._-" else "_" for c in (gen.title or ""))
+    safe = safe.strip()[:80] or "notes"
+    return FileResponse(
+        str(docx_path),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename=f"{safe}.docx",
+        content_disposition_type="attachment",
+    )
+
+
 _ENRICHING_JOBS: set[str] = set()
 
 
@@ -1672,10 +1753,10 @@ def _serialize(gen: Generation) -> dict[str, Any]:
             "video_id": gen.video_id or "",
             "title": gen.title or "",
             "duration_seconds": gen.duration_seconds or 0,
-            "channel": gen.channel or "",
+            "channel": gen.channel or "Web Article",
             "thumbnail_url": gen.thumbnail_url or "",
         }
-        if gen.video_id
+        if (gen.video_id or gen.title)
         else None,
     }
     st = (gen.status or "").lower()
@@ -1816,6 +1897,118 @@ def _user_id_for_job(s: Any, job_id: str) -> str | None:
     return gen.user_id if gen else None
 
 
+def _fetch_webpage_clean_text(url: str) -> str:
+    """Fetch article content directly if client provided only URL/stub."""
+    import requests
+    from html.parser import HTMLParser
+
+    class SimpleTextExtractor(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.pieces = []
+            self.ignore = False
+        def handle_starttag(self, tag, attrs):
+            if tag.lower() in ('script', 'style', 'nav', 'header', 'footer', 'aside', 'noscript'):
+                self.ignore = True
+        def handle_endtag(self, tag):
+            if tag.lower() in ('script', 'style', 'nav', 'header', 'footer', 'aside', 'noscript'):
+                self.ignore = False
+        def handle_data(self, data):
+            if not self.ignore:
+                t = data.strip()
+                if len(t) > 20:
+                    self.pieces.append(t)
+
+    try:
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+        resp = requests.get(url, headers=headers, timeout=15)
+        if resp.status_code == 200:
+            parser = SimpleTextExtractor()
+            parser.feed(resp.text)
+            text = "\n\n".join(parser.pieces)
+            if len(text) > 150:
+                return text[:50000]
+    except Exception as e:
+        logger.warning(f"Fallback fetch for {url} failed: {e}")
+    return ""
+
+
+async def _run_article_job(job_id: str, content: str, title: str, url: str, kind: str) -> None:
+    """Worker for webpage article and text selection cheatsheets."""
+    _in_flight_jobs.add(job_id)
+    progress_state = {"p": 0.10, "step": "Starting article notes"}
+
+    def emit(step: str, p: float | None = None) -> None:
+        if p is not None:
+            progress_state["p"] = max(progress_state["p"], min(0.95, p))
+        progress_state["step"] = step
+        _update_sync(
+            job_id,
+            status="running",
+            step=step,
+            progress=round(progress_state["p"], 3),
+        )
+
+    try:
+        work = WORK_ROOT / job_id
+        work.mkdir(parents=True, exist_ok=True)
+
+        # Fallback: If sent text is too short but URL is available, scrape full article
+        if len(content.strip()) < 300 and url.startswith("http"):
+            emit("Fetching article text from web...", 0.15)
+            fetched = await asyncio.to_thread(_fetch_webpage_clean_text, url)
+            if len(fetched) > 150:
+                content = fetched
+
+        txt_path = work / "article_text.txt"
+        txt_path.write_text(content, encoding="utf-8")
+
+        emit("Authoring Refined Revision Cheatsheet", 0.35)
+        cost_sink: dict[str, Any] = {}
+
+        md_text = await asyncio.to_thread(
+            author_refined_cheatsheet,
+            txt_path,
+            title_hint=title,
+            on_progress=lambda m: emit(m, max(progress_state["p"], 0.50)),
+            cost_sink=cost_sink,
+        )
+
+        md_path = work / "output.md"
+        md_path.write_text(md_text, encoding="utf-8")
+
+        emit("Rendering Refined PDF", 0.85)
+        pdf_path = work / "output.pdf"
+        await asyncio.to_thread(
+            build_cheatsheet_refined,
+            md_path,
+            pdf_path,
+            title,
+        )
+
+        with SyncSessionLocal() as s:
+            gen = s.get(Generation, job_id)
+            if gen:
+                gen.status = "done"
+                gen.step = "done"
+                gen.progress = 1.0
+                gen.markdown = md_text
+                gen.pdf_path = str(pdf_path)
+                gen.completed_at = datetime.now(timezone.utc)
+                s.commit()
+    except Exception as exc:
+        logger.exception("Article cheatsheet generation failed: %s", exc)
+        with SyncSessionLocal() as s:
+            gen = s.get(Generation, job_id)
+            if gen:
+                gen.status = "error"
+                gen.error_message = str(exc)
+                gen.step = f"Failed: {exc}"
+                s.commit()
+    finally:
+        _in_flight_jobs.discard(job_id)
+
+
 async def _run_new_engine_job(job_id: str) -> None:
     """Run `/new` through the resumable, artifact-validating local engine."""
     _in_flight_jobs.add(job_id)
@@ -1849,65 +2042,65 @@ async def _run_new_engine_job(job_id: str) -> None:
         elif "done" in lower:
             emit("Running final quality checks", 0.96)
 
-    work = WORK_ROOT / "new" / job_id
-    work.mkdir(parents=True, exist_ok=True)
-
-    for env_key, settings_key in (
-        ("AUTHORING_PROVIDER", "authoring_provider"),
-        ("WHISPER_BACKEND", "whisper_backend"),
-    ):
-        val = app_settings.get_sync(settings_key)
-        if val:
-            os.environ[env_key] = str(val)
-
-    with SyncSessionLocal() as s:
-        gen = s.get(Generation, job_id)
-        if not gen:
-            _in_flight_jobs.discard(job_id)
-            return
-        url = gen.url
-
-    cost_sink: dict[str, int] = {"tokens_in": 0, "tokens_out": 0}
-    ingest_meta: dict[str, Any] = {}
-
-    # Instant lightweight metadata lookup via oEmbed so Title & Thumbnail render in 0.5s
     try:
-        vid = extract_video_id(url)
-        if vid:
-            from scripts.transcribe_with_frames import fetch_metadata_resilient
-            quick_meta = fetch_metadata_resilient(url)
-            if quick_meta.get("title") and not quick_meta.get("title", "").startswith("YouTube video"):
-                _update_sync(
-                    job_id,
-                    video_id=vid,
-                    title=quick_meta["title"],
-                    thumbnail_url=f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
-                )
-    except Exception:
-        pass
+        work = WORK_ROOT / "new" / job_id
+        work.mkdir(parents=True, exist_ok=True)
 
-    def on_ingest(meta: dict[str, Any]) -> None:
-        ingest_meta.update(meta)
+        for env_key, settings_key in (
+            ("AUTHORING_PROVIDER", "authoring_provider"),
+            ("WHISPER_BACKEND", "whisper_backend"),
+        ):
+            val = app_settings.get_sync(settings_key)
+            if val:
+                os.environ[env_key] = str(val)
 
-        title = str(meta.get("title") or "YouTube cheatsheet")
-        duration = float(meta.get("duration_seconds") or 0.0)
-        video_id = str(meta.get("video_id") or "")
-        _update_sync(
-            job_id,
-            video_id=video_id,
-            title=title,
-            duration_seconds=duration,
-            channel="",
-            thumbnail_url=(
-                f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
-                if video_id
-                else ""
-            ),
-        )
-        emit("Checking access and reserving credit", 0.46)
-        _price_and_charge(job_id, "cheatsheet", duration, title, "")
+        with SyncSessionLocal() as s:
+            gen = s.get(Generation, job_id)
+            if not gen:
+                _in_flight_jobs.discard(job_id)
+                return
+            url = gen.url
 
-    try:
+        cost_sink: dict[str, int] = {"tokens_in": 0, "tokens_out": 0}
+        ingest_meta: dict[str, Any] = {}
+
+        # Instant lightweight metadata lookup via oEmbed so Title & Thumbnail render in 0.5s
+        try:
+            vid = extract_video_id(url)
+            if vid:
+                from scripts.transcribe_with_frames import fetch_metadata_resilient
+                quick_meta = fetch_metadata_resilient(url)
+                if quick_meta.get("title") and not quick_meta.get("title", "").startswith("YouTube video"):
+                    _update_sync(
+                        job_id,
+                        video_id=vid,
+                        title=quick_meta["title"],
+                        thumbnail_url=f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                    )
+        except Exception:
+            pass
+
+        def on_ingest(meta: dict[str, Any]) -> None:
+            ingest_meta.update(meta)
+
+            title = str(meta.get("title") or "YouTube cheatsheet")
+            duration = float(meta.get("duration_seconds") or 0.0)
+            video_id = str(meta.get("video_id") or "")
+            _update_sync(
+                job_id,
+                video_id=video_id,
+                title=title,
+                duration_seconds=duration,
+                channel="",
+                thumbnail_url=(
+                    f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+                    if video_id
+                    else ""
+                ),
+            )
+            emit("Checking access and reserving credit", 0.46)
+            _price_and_charge(job_id, "cheatsheet", duration, title, "")
+
         emit("Starting the caption-first pipeline", 0.05)
         result = await asyncio.to_thread(
             run_url_job,
@@ -1997,35 +2190,39 @@ async def _run_new_engine_job(job_id: str) -> None:
                 f"*New-engine cheatsheet ready* ✓\n_{title}_\n\nOpen: {WEB_PUBLIC_URL}/library",
             )
     except Exception as exc:
+        logger.exception("Job %s (new engine) execution failed: %s", job_id, exc)
         notify_err = (
             exc.public_message
             if isinstance(exc, YtDlpError)
             else f"{type(exc).__name__}: {exc}"
         )
         notify_chat_id = None
-        with SyncSessionLocal() as s:
-            gen = s.get(Generation, job_id)
-            if gen:
-                gen.status = "error"
-                gen.error_message = notify_err
-                gen.completed_at = datetime.now(timezone.utc)
-                if gen.cost_paise and not gen.was_free:
-                    user_row = s.get(User, gen.user_id)
-                    if user_row:
-                        user_row.wallet_balance_paise += gen.cost_paise
-                        s.add(
-                            Transaction(
-                                user_id=user_row.id,
-                                kind="refund",
-                                amount_paise=gen.cost_paise,
-                                generation_id=gen.id,
-                                status="success",
-                                note="Auto-refund: new-engine generation failed",
+        try:
+            with SyncSessionLocal() as s:
+                gen = s.get(Generation, job_id)
+                if gen:
+                    gen.status = "error"
+                    gen.error_message = notify_err
+                    gen.completed_at = datetime.now(timezone.utc)
+                    if gen.cost_paise and not gen.was_free:
+                        user_row = s.get(User, gen.user_id)
+                        if user_row:
+                            user_row.wallet_balance_paise += gen.cost_paise
+                            s.add(
+                                Transaction(
+                                    user_id=user_row.id,
+                                    kind="refund",
+                                    amount_paise=gen.cost_paise,
+                                    generation_id=gen.id,
+                                    status="success",
+                                    note="Auto-refund: new-engine generation failed",
+                                )
                             )
-                        )
-                s.commit()
-                user_row = s.get(User, gen.user_id)
-                notify_chat_id = user_row.telegram_chat_id if user_row else None
+                    s.commit()
+                    user_row = s.get(User, gen.user_id)
+                    notify_chat_id = user_row.telegram_chat_id if user_row else None
+        except Exception as db_err:
+            logger.exception("Failed to update error status in DB for %s (new engine): %s", job_id, db_err)
 
         if notify_chat_id:
             await asyncio.to_thread(
@@ -2078,47 +2275,47 @@ async def _run_job(job_id: str) -> None:
                 pass
         emit(msg)
 
-    work = WORK_ROOT / job_id
-    work.mkdir(parents=True, exist_ok=True)
-
-    # Sync runtime-tunable tech toggles into process env so the pipeline picks
-    # them up. We do this per-job since admins can swap providers via /admin.
-    for env_key, settings_key in (
-        ("AUTHORING_PROVIDER", "authoring_provider"),
-        ("WHISPER_BACKEND", "whisper_backend"),
-    ):
-        val = app_settings.get_sync(settings_key)
-        if val:
-            os.environ[env_key] = str(val)
-
-    # Look up the kind/url/user from DB (avoids race where user mutated
-    # something). The user lookup also pulls the per-user prompt overrides.
-    with SyncSessionLocal() as s:
-        gen = s.get(Generation, job_id)
-        if not gen:
-            return
-        kind = gen.kind
-        url = gen.url
-        # Parse opt-in features. NULL / empty / corrupt JSON = legacy PDF.
-        # We re-normalize after json.loads in case the row predates the
-        # canonicalising logic (older rows could have been hand-edited).
-        features: list[str] = []
-        if gen.features:
-            try:
-                raw = json.loads(gen.features)
-                if isinstance(raw, list):
-                    features = _normalize_features([str(x) for x in raw])
-            except (ValueError, TypeError):
-                pass
-        user_row = s.get(User, gen.user_id)
-        custom_prompt_cheat = (
-            user_row.custom_prompt_cheatsheet if user_row else None
-        )
-        custom_prompt_book = user_row.custom_prompt_book if user_row else None
-
-    cost_sink: dict[str, int] = {"tokens_in": 0, "tokens_out": 0}
-
     try:
+        work = WORK_ROOT / job_id
+        work.mkdir(parents=True, exist_ok=True)
+
+        # Sync runtime-tunable tech toggles into process env so the pipeline picks
+        # them up. We do this per-job since admins can swap providers via /admin.
+        for env_key, settings_key in (
+            ("AUTHORING_PROVIDER", "authoring_provider"),
+            ("WHISPER_BACKEND", "whisper_backend"),
+        ):
+            val = app_settings.get_sync(settings_key)
+            if val:
+                os.environ[env_key] = str(val)
+
+        # Look up the kind/url/user from DB (avoids race where user mutated
+        # something). The user lookup also pulls the per-user prompt overrides.
+        with SyncSessionLocal() as s:
+            gen = s.get(Generation, job_id)
+            if not gen:
+                return
+            kind = gen.kind
+            url = gen.url
+            # Parse opt-in features. NULL / empty / corrupt JSON = legacy PDF.
+            # We re-normalize after json.loads in case the row predates the
+            # canonicalising logic (older rows could have been hand-edited).
+            features: list[str] = []
+            if gen.features:
+                try:
+                    raw = json.loads(gen.features)
+                    if isinstance(raw, list):
+                        features = _normalize_features([str(x) for x in raw])
+                except (ValueError, TypeError):
+                    pass
+            user_row = s.get(User, gen.user_id)
+            custom_prompt_cheat = (
+                user_row.custom_prompt_cheatsheet if user_row else None
+            )
+            custom_prompt_book = user_row.custom_prompt_book if user_row else None
+
+        cost_sink: dict[str, int] = {"tokens_in": 0, "tokens_out": 0}
+
         emit("Fetching video metadata", 0.05)
         meta = await asyncio.to_thread(fetch_metadata, url)
         channel = meta.get("channel") or meta.get("uploader") or ""
@@ -2359,6 +2556,7 @@ async def _run_job(job_id: str) -> None:
             await asyncio.to_thread(_send_telegram_message, notify_chat_id, text)
 
     except Exception as exc:
+        logger.exception("Job %s execution failed: %s", job_id, exc)
         # Refund the wallet for paid jobs that fail mid-pipeline.
         notify_chat_id = None
         notify_err = (
@@ -2366,31 +2564,34 @@ async def _run_job(job_id: str) -> None:
             if isinstance(exc, YtDlpError)
             else f"{type(exc).__name__}: {exc}"
         )
-        with SyncSessionLocal() as s:
-            gen = s.get(Generation, job_id)
-            if gen:
-                gen.status = "error"
-                gen.error_message = notify_err
-                gen.completed_at = datetime.now(timezone.utc)
-                if gen.cost_paise and not gen.was_free:
-                    user_row = s.get(User, gen.user_id)
-                    if user_row:
-                        user_row.wallet_balance_paise += gen.cost_paise
-                        s.add(
-                            Transaction(
-                                user_id=user_row.id,
-                                kind="refund",
-                                amount_paise=gen.cost_paise,
-                                generation_id=gen.id,
-                                status="success",
-                                note="Auto-refund: generation failed",
+        try:
+            with SyncSessionLocal() as s:
+                gen = s.get(Generation, job_id)
+                if gen:
+                    gen.status = "error"
+                    gen.error_message = notify_err
+                    gen.completed_at = datetime.now(timezone.utc)
+                    if gen.cost_paise and not gen.was_free:
+                        user_row = s.get(User, gen.user_id)
+                        if user_row:
+                            user_row.wallet_balance_paise += gen.cost_paise
+                            s.add(
+                                Transaction(
+                                    user_id=user_row.id,
+                                    kind="refund",
+                                    amount_paise=gen.cost_paise,
+                                    generation_id=gen.id,
+                                    status="success",
+                                    note="Auto-refund: generation failed",
+                                )
                             )
-                        )
-                s.commit()
-                user_row = s.get(User, gen.user_id)
-                notify_chat_id = (
-                    user_row.telegram_chat_id if user_row else None
-                )
+                    s.commit()
+                    user_row = s.get(User, gen.user_id)
+                    notify_chat_id = (
+                        user_row.telegram_chat_id if user_row else None
+                    )
+        except Exception as db_err:
+            logger.exception("Failed to update error status in DB for %s: %s", job_id, db_err)
 
         if notify_chat_id:
             short = notify_err[:200]
@@ -2411,19 +2612,61 @@ async def _run_job(job_id: str) -> None:
 async def download_desktop(password: str = ""):
     if password.strip().lower() != "sristy":
         raise HTTPException(403, "Invalid download key. Access restricted.")
+    import tempfile
+    import zipfile
     from fastapi.responses import FileResponse
-    zip_path = Path(__file__).resolve().parent.parent / "web" / "public" / "downloads" / "Cheatsheet_Desktop_Latest.zip"
+    from starlette.background import BackgroundTask
+
+    root_dir = Path(__file__).resolve().parent.parent
+    zip_path = root_dir / "web" / "public" / "downloads" / "Cheatsheet_Desktop_Latest.zip"
     if not zip_path.exists():
         import subprocess
         subprocess.run([sys.executable, "scripts/package_desktop_release.py"], check=True)
 
-    version_file = Path(__file__).resolve().parent.parent / "version.json"
+    version_file = root_dir / "version.json"
     ver = "2.1.0"
     if version_file.exists():
         try:
             ver = json.loads(version_file.read_text(encoding="utf-8")).get("version", "2.1.0")
         except Exception:
             pass
+
+    # Build a clean desktop .env from server environment on the fly (never saved in git or static zip)
+    desktop_env_keys = [
+        "AUTHORING_PROVIDER",
+        "AUTHORING_MODEL",
+        "GEMINI_API_KEY",
+        "GROQ_API_KEY",
+        "YTDLP_PROXY_URL",
+        "YTDLP_PROXY_POOL",
+    ]
+    env_lines = ["# Auto-provisioned for authenticated Cheatsheet Desktop download"]
+    for k in desktop_env_keys:
+        val = (os.getenv(k) or "").strip()
+        if val:
+            env_lines.append(f"{k}={val}")
+
+    if len(env_lines) > 1:
+        fd, tmp_name = tempfile.mkstemp(prefix="cheatsheet_dl_", suffix=".zip")
+        os.close(fd)
+        tmp_zip = Path(tmp_name)
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zin, zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED) as zout:
+                for item in zin.infolist():
+                    if item.filename in (".env", ".env.local"):
+                        continue
+                    zout.writestr(item, zin.read(item.filename))
+                zout.writestr(".env", "\n".join(env_lines) + "\n")
+        except Exception:
+            tmp_zip.unlink(missing_ok=True)
+            raise
+        return FileResponse(
+            str(tmp_zip),
+            media_type="application/zip",
+            filename=f"Cheatsheet_Desktop_v{ver}.zip",
+            background=BackgroundTask(lambda p=tmp_zip: p.unlink(missing_ok=True)),
+        )
+
     return FileResponse(
         str(zip_path),
         media_type="application/zip",

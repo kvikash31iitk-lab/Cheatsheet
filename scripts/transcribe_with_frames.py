@@ -128,14 +128,18 @@ def _run(cmd: list[str], **kw):
     return subprocess.run(cmd, **kw)
 
 
-def fetch_metadata_resilient(url: str, on_progress: ProgressFn = None) -> dict:
+def fetch_metadata_resilient(
+    url: str,
+    on_progress: ProgressFn = None,
+    allow_ytdlp: bool = True,
+) -> dict:
     """Fetch metadata across extractor clients, with oEmbed + transcript duration fallback."""
     video_id = extract_video_id(url)
     title = ""
     channel = ""
     duration = 0.0
 
-    # 1. oEmbed is a lightweight public metadata path immune to YouTube datacenter IP blocking.
+    # 1. oEmbed is a lightweight public metadata path immune to YouTube datacenter IP blocking (< 200ms).
     try:
         endpoint = "https://www.youtube.com/oembed?" + urlencode(
             {
@@ -144,7 +148,7 @@ def fetch_metadata_resilient(url: str, on_progress: ProgressFn = None) -> dict:
             }
         )
         request = Request(endpoint, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
-        with urlopen(request, timeout=10) as response:
+        with urlopen(request, timeout=5) as response:
             raw = response.read(128 * 1024)
         payload = json.loads(raw.decode("utf-8"))
         title = str(payload.get("title") or "").strip()
@@ -163,16 +167,44 @@ def fetch_metadata_resilient(url: str, on_progress: ProgressFn = None) -> dict:
     except Exception:
         pass
 
-    # If oEmbed gave title and captions gave duration, return immediately with full metadata
-    if title and duration > 0:
+    # 2b. Try lightweight HTML parse of watch page for lengthSeconds / approxDurationMs (< 3s timeout)
+    if duration <= 0:
+        try:
+            watch_url = f"https://www.youtube.com/watch?v={video_id}"
+            watch_req = Request(
+                watch_url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                    "Accept-Language": "en-US,en;q=0.9",
+                },
+            )
+            with urlopen(watch_req, timeout=3) as resp:
+                html_chunk = resp.read(1024 * 1024).decode("utf-8", errors="ignore")
+            m_len = re.search(r'"lengthSeconds"\s*:\s*"(\d+)"', html_chunk)
+            m_approx = re.search(r'"approxDurationMs"\s*:\s*"(\d+)"', html_chunk)
+            if m_approx:
+                dur = round(float(m_approx.group(1)) / 1000.0, 1)
+                if dur > 0:
+                    duration = dur
+            elif m_len:
+                dur = float(m_len.group(1))
+                if dur > 0:
+                    duration = dur
+        except Exception:
+            pass
+
+    # If oEmbed gave title and captions/HTML gave duration, or if yt-dlp is disallowed (e.g. fast preview),
+    # return immediately without triggering the slow 30s yt-dlp profile loop.
+    if not allow_ytdlp or (title and duration > 0):
+        final_title = title or f"YouTube video {video_id}"
         return {
             "id": video_id,
-            "title": title,
+            "title": final_title,
             "channel": channel,
             "duration": duration,
         }
 
-    # 3. Otherwise try yt-dlp profiles (desktop, android, tv, etc.)
+    # 3. Otherwise try yt-dlp profiles (desktop, android, tv, etc.) for background jobs
     try:
         p = run_ytdlp_profiles(
             [
@@ -216,9 +248,9 @@ def fetch_metadata_resilient(url: str, on_progress: ProgressFn = None) -> dict:
     }
 
 
-def fetch_metadata(url: str) -> dict:
+def fetch_metadata(url: str, allow_ytdlp: bool = True) -> dict:
     """Return {'id', 'title', 'duration', 'channel'} resiliently."""
-    return fetch_metadata_resilient(url)
+    return fetch_metadata_resilient(url, allow_ytdlp=allow_ytdlp)
 
 
 def _clean_caption_text(value: str) -> str:

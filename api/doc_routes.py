@@ -49,7 +49,12 @@ def _transcribe_pages_gemini_vision(image_bytes_list: list[bytes], custom_prompt
     from bot.config import GEMINI_API_KEY, GEMINI_API_KEYS
 
     keys = [k.strip() for k in (GEMINI_API_KEYS or [GEMINI_API_KEY]) if k and k.strip()]
-    models = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.6-flash"]
+    models = [
+        "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite",
+        "gemini-3.1-flash-lite-preview",
+        "gemini-flash-lite-latest",
+    ]
 
     parts: list[dict[str, Any]] = []
     for b in image_bytes_list:
@@ -370,7 +375,7 @@ Follow these strict directives:
         )
 
         # Copy to Desktop if directory exists for instant local access
-        desktop_dir = Path(r"C:\Users\HP\Desktop\Civils Tap\Documents")
+        desktop_dir = Path.home() / "Desktop" / "Civils Tap" / "Documents"
         try:
             desktop_dir.mkdir(parents=True, exist_ok=True)
             safe_fname = "".join(c if c.isalnum() or c in " ._-" else "_" for c in clean_title).strip()[:80]
@@ -507,7 +512,7 @@ def _async_run_book_batch(
     chapters_out_dir.mkdir(parents=True, exist_ok=True)
 
     safe_book_title = "".join(c if c.isalnum() or c in " ._-" else "_" for c in book_title).strip()[:70] or "Book_Cheatsheets"
-    desktop_book_dir = Path(r"C:\Users\HP\Desktop\Civils Tap") / safe_book_title
+    desktop_book_dir = Path.home() / "Desktop" / "Civils Tap" / safe_book_title
     try:
         desktop_book_dir.mkdir(parents=True, exist_ok=True)
     except Exception:

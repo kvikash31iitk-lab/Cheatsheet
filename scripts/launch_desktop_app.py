@@ -77,7 +77,7 @@ def main() -> None:
         api_env = os.environ.copy()
         api_env["PYTHONUNBUFFERED"] = "1"
         api_proc = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "api.main:app", "--port", str(API_PORT), "--host", "127.0.0.1"],
+            [sys.executable, "-m", "uvicorn", "api.main:app", "--port", str(API_PORT), "--host", "127.0.0.1", "--reload"],
             cwd=str(PROJECT_ROOT),
             env=api_env,
             stdout=subprocess.DEVNULL,

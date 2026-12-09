@@ -646,29 +646,49 @@ def make_callout(kind: str, title: str, body_lines: list[str]) -> list:
 
 def make_table(header, rows):
     th = ParagraphStyle("th", parent=BODY, fontName="Helvetica-Bold",
-                        fontSize=9.5, leading=12.2, textColor=colors.white,
+                        fontSize=9.0, leading=11.5, textColor=colors.white,
                         alignment=TA_LEFT, spaceAfter=0)
     td = ParagraphStyle("td", parent=BODY, fontName="Helvetica",
-                        fontSize=9.2, leading=12.2, alignment=TA_JUSTIFY, spaceAfter=0, textColor=INK)
+                        fontSize=8.6, leading=11.2, alignment=TA_LEFT, spaceAfter=0, textColor=INK)
     data = [[make_para(c, th) for c in header]]
+    num_cols = len(header)
     for r in rows:
-        data.append([make_para(c, td) for c in r])
-    col_w = BODY_W / len(header)
-    t = Table(data, colWidths=[col_w] * len(header), repeatRows=1)
+        padded_r = list(r) + [""] * max(0, num_cols - len(r))
+        data.append([make_para(c, td) for c in padded_r[:num_cols]])
+
+    if num_cols == 0:
+        return Spacer(1, 1)
+
+    weights = [max(4, len(re.sub(r'<[^>]+>', '', str(header[i])))) for i in range(num_cols)]
+    for r in rows:
+        for i in range(min(num_cols, len(r))):
+            cell_len = len(re.sub(r'<[^>]+>', '', str(r[i])))
+            weights[i] = max(weights[i], min(cell_len, 60))
+
+    total_w = sum(weights)
+    col_widths = [(w / total_w) * BODY_W for w in weights]
+    min_col_w = min(1.8 * cm, BODY_W / (num_cols * 1.5))
+    col_widths = [max(w, min_col_w) for w in col_widths]
+    factor = BODY_W / sum(col_widths)
+    col_widths = [w * factor for w in col_widths]
+
+    t = Table(data, colWidths=col_widths, repeatRows=1)
     t.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), ACCENT),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 5),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-        ("TOPPADDING", (0, 0), (-1, -1), 3.5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 3.0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3.0),
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
         ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
         ("INNERGRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#E2E8F0")),
         ("LINEBELOW", (0, 0), (-1, 0), 1.0, colors.HexColor("#1E3A8A")),
     ]))
-    return KeepTogether(t)
+    if len(rows) <= 5:
+        return KeepTogether(t)
+    return t
 
 
 
@@ -914,14 +934,21 @@ def build(src: Path | None = None, out: Path | None = None,
     global SHOW_QR, SOURCE_URL, DOC_RUNTIME_TITLE
     src = Path(src) if src else SRC
     out = Path(out) if out else OUT
-    title = title or TITLE
     feats = set(features or ())
 
     SHOW_QR = bool(source_url) and "chapters" in feats
     SOURCE_URL = source_url
-    DOC_RUNTIME_TITLE = title
 
     md = src.read_text(encoding="utf-8")
+
+    # Dynamic title detection from first markdown H1 header
+    if not title or title == TITLE:
+        m_t = re.search(r"^#\s+(.+)$", md, flags=re.MULTILINE)
+        if m_t:
+            title = re.sub(r"[*_`#]", "", m_t.group(1)).strip()
+        else:
+            title = "UPSC EPFO - General Accounting Principles"
+    DOC_RUNTIME_TITLE = title
 
     # --- preprocess for features -------------------------------------------
     summary_md: str | None = None

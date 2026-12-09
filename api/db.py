@@ -64,8 +64,12 @@ if "sqlite" in DATABASE_URL:
         cursor.execute("PRAGMA busy_timeout=60000")
         cursor.close()
 else:
-    async_engine = create_async_engine(DATABASE_URL, echo=False, future=True)
-    sync_engine = create_engine(_sync_url(DATABASE_URL), echo=False, future=True)
+    async_engine = create_async_engine(
+        DATABASE_URL, echo=False, future=True, pool_pre_ping=True, pool_recycle=1800
+    )
+    sync_engine = create_engine(
+        _sync_url(DATABASE_URL), echo=False, future=True, pool_pre_ping=True, pool_recycle=1800
+    )
 
 AsyncSessionLocal = async_sessionmaker(
     async_engine, class_=AsyncSession, expire_on_commit=False

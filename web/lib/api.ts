@@ -585,6 +585,175 @@ export async function listBookBatches(): Promise<BookBatchJob[]> {
   return res.json();
 }
 
+// ============================================================================
+// Lecture Elaborator Studio (/studio)
+// ============================================================================
+
+export interface StudioPresetSubject {
+  name: string;
+  path: string;
+  videos: number;
+  cheatsheets: number;
+  pdfs: number;
+}
+
+export interface StudioHandoutInfo {
+  path: string;
+  name: string;
+  page_count: number;
+  size_kb: number;
+  mcq_signal: number;
+  snippet: string;
+}
+
+export interface StudioMcqSection {
+  id: string;
+  title: string;
+  start_page: number;
+  end_page: number;
+}
+
+export interface StudioMcqBank {
+  path: string;
+  name: string;
+  sections: StudioMcqSection[];
+}
+
+export interface StudioPairedLecture {
+  index: number;
+  stem: string;
+  video_path?: string | null;
+  transcript_path?: string | null;
+  transcript_cached?: boolean;
+  md_path: string;
+  has_base_md?: boolean;
+  base_md_size?: number;
+  topic_hint?: string;
+  handout_names: string[];
+  handout_paths: string[];
+  mcq_section_ids?: string[];
+  mcq_page_ranges: string;
+  scope_note: string;
+  selected: boolean;
+}
+
+export interface StudioScanResponse {
+  scan: {
+    subject_dir: string;
+    subject_name: string;
+    output_pdf_dir: string;
+    handouts: StudioHandoutInfo[];
+    mcq_bank: StudioMcqBank | null;
+    all_mcq_banks: string[];
+  };
+  paired: StudioPairedLecture[];
+}
+
+export interface StudioJobItem {
+  index: number;
+  stem: string;
+  handout_names: string[];
+  mcq_page_ranges: string;
+  scope_note: string;
+  status: 'pending' | 'running' | 'complete' | 'failed' | 'stopped';
+  step: string;
+  pages: number;
+  pdf_bytes: number;
+  pdf_url?: string | null;
+  error?: string | null;
+}
+
+export interface StudioJob {
+  id: string;
+  subject_name: string;
+  subject_dir: string;
+  output_pdf_dir: string;
+  pdf_kind: JobKind;
+  status: 'running' | 'complete' | 'stopped';
+  total: number;
+  completed_count: number;
+  failed_count: number;
+  items: Record<string, StudioJobItem>;
+  created_at: string;
+}
+
+export async function getStudioPresets(): Promise<{
+  desktop_root: string;
+  subjects: StudioPresetSubject[];
+  mcq_banks: Array<{ name: string; path: string }>;
+}> {
+  const res = await fetch('/api/studio/presets');
+  if (!res.ok) throw new Error(await apiErrorMessage(res, 'Failed to load desktop subjects'));
+  return res.json();
+}
+
+export async function scanStudioSubject(req: {
+  subject_dir: string;
+  handouts_dir?: string;
+  mcq_bank_path?: string;
+  auto_pair?: boolean;
+}): Promise<StudioScanResponse> {
+  const res = await fetch('/api/studio/scan', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req),
+  });
+  if (!res.ok) throw new Error(await apiErrorMessage(res, 'Failed to scan folder'));
+  return res.json();
+}
+
+export async function uploadAndInspectStudioFiles(formData: FormData): Promise<StudioScanResponse> {
+  const res = await fetch('/api/studio/upload-inspect', {
+    method: 'POST',
+    body: formData,
+  });
+  if (!res.ok) throw new Error(await apiErrorMessage(res, 'Failed to inspect uploaded files'));
+  return res.json();
+}
+
+export async function startStudioJob(req: {
+  subject_name: string;
+  subject_dir: string;
+  output_pdf_dir?: string;
+  mcq_bank_path?: string | null;
+  lectures: StudioPairedLecture[];
+  pdf_kind: 'cheatsheet' | 'cheatsheet_refined' | 'book';
+  include_base_cheatsheet: boolean;
+  concurrency: number;
+  exam_target: string;
+}): Promise<{ job_id: string; total: number; status: string }> {
+  const res = await fetch('/api/studio/jobs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req),
+  });
+  if (!res.ok) throw new Error(await apiErrorMessage(res, 'Failed to start studio batch'));
+  return res.json();
+}
+
+export async function getStudioJob(jobId: string): Promise<StudioJob> {
+  const res = await fetch(`/api/studio/jobs/${encodeURIComponent(jobId)}`);
+  if (!res.ok) throw new Error(await apiErrorMessage(res, 'Failed to fetch studio job status'));
+  return res.json();
+}
+
+export async function listStudioJobs(): Promise<StudioJob[]> {
+  const res = await fetch('/api/studio/jobs');
+  if (!res.ok) throw new Error(await apiErrorMessage(res, 'Failed to list studio jobs'));
+  return res.json();
+}
+
+export async function stopStudioJob(jobId: string): Promise<void> {
+  const res = await fetch(`/api/studio/jobs/${encodeURIComponent(jobId)}/stop`, { method: 'POST' });
+  if (!res.ok) throw new Error(await apiErrorMessage(res, 'Failed to stop studio job'));
+}
+
+export async function retryFailedStudioJob(jobId: string): Promise<{ job_id: string; retried: number }> {
+  const res = await fetch(`/api/studio/jobs/${encodeURIComponent(jobId)}/retry-failed`, { method: 'POST' });
+  if (!res.ok) throw new Error(await apiErrorMessage(res, 'Failed to retry failed lectures'));
+  return res.json();
+}
+
 
 
 

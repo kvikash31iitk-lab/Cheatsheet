@@ -116,6 +116,16 @@ export function AppBar() {
                 Generate
               </Link>
               <Link
+                href="/studio"
+                style={{
+                  color: 'var(--c-mint)',
+                  textDecoration: 'none',
+                  fontWeight: 600,
+                }}
+              >
+                Lecture Studio
+              </Link>
+              <Link
                 href="/upload"
                 style={{
                   color: 'var(--c-accent)',
@@ -185,6 +195,16 @@ export function AppBar() {
             <>
               <Link href="/" style={{ color: 'inherit', textDecoration: 'none' }}>
                 Home
+              </Link>
+              <Link
+                href="/studio"
+                style={{
+                  color: 'var(--c-mint)',
+                  textDecoration: 'none',
+                  fontWeight: 600,
+                }}
+              >
+                Lecture Studio
               </Link>
               <Link
                 href="/upload"

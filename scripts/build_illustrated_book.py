@@ -365,6 +365,9 @@ def parse_blocks(md: str):
         if re.match(r"^---+$", stripped):
             yield ("hr", None); i += 1; continue
 
+        if re.match(r"^(<!--\s*(?:PAGEBREAK|pagebreak|newpage)\s*-->|\\(?:pagebreak|newpage))$", stripped, re.IGNORECASE):
+            yield ("pagebreak", None); i += 1; continue
+
         # Code fence / Diagram block
         if stripped.startswith("```"):
             fence_head = stripped[3:].strip()
@@ -482,7 +485,7 @@ def make_image_flowable(alt: str, path: str) -> list:
     except Exception as exc:
         return [Paragraph(f"<i>[image error: {exc}]</i>", BODY)]
     max_w = BODY_W
-    max_h = (PAGE_H - MARGIN_T - MARGIN_B) * 0.55
+    max_h = (PAGE_H - MARGIN_T - MARGIN_B) * 0.28
     scale = min(max_w / iw, max_h / ih, 1.0)
     w, h = iw * scale, ih * scale
     img = Image(str(p), width=w, height=h)
@@ -546,7 +549,7 @@ def make_callout(kind: str, title: str, body_lines: list[str]) -> list:
         ("LINEBEFORE", (0, 0), (0, -1), 3.5, spec["bar"]),
         ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
     ]))
-    return [Spacer(1, 4), KeepTogether(inner) if len(body_paras) <= 3 else inner, Spacer(1, 6)]
+    return [Spacer(1, 4), KeepTogether(inner) if len(body_paras) <= 7 else inner, Spacer(1, 6)]
 
 
 def make_table(header, rows):
@@ -838,14 +841,16 @@ def make_summary_card(summary_md: str) -> list:
             body_flowables.append(Paragraph(inline(p), inner_styles_body))
         elif k == "ul":
             for it in p:
+                text = it[1] if isinstance(it, tuple) else it
                 body_flowables.append(Paragraph(
                     f'<font color="{ACCENT_HEX}"><b>&#9642;</b></font>'
-                    f'&nbsp;&nbsp;{inline(it)}', inner_bullet))
+                    f'&nbsp;&nbsp;{inline(text)}', inner_bullet))
         elif k == "ol":
             for i, it in enumerate(p, 1):
+                text = it[1] if isinstance(it, tuple) else it
                 body_flowables.append(Paragraph(
                     f'<b><font color="{ACCENT_HEX}">{i}.</font></b>'
-                    f'&nbsp;&nbsp;{inline(it)}', inner_bullet))
+                    f'&nbsp;&nbsp;{inline(text)}', inner_bullet))
         # quotes / tables / etc. inside a summary card don't really make
         # sense; if the LLM emits one we just skip it rather than over-engineer
 
@@ -1034,6 +1039,9 @@ def render_block(kind, payload, story):
     if kind == "hr":
         story.append(Spacer(1, 0.2 * cm))
         story.append(HRFlowable(width="100%", thickness=0.5, color=RULE, spaceAfter=4, spaceBefore=4))
+        return
+    if kind == "pagebreak":
+        story.append(PageBreak())
         return
 
 
