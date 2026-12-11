@@ -90,19 +90,31 @@ def main() -> None:
 
     # 2. Start Next.js Frontend if not already running
     if not is_port_open(WEB_PORT):
-        print(f"[2/3] Launching web interface on http://localhost:{WEB_PORT}...", flush=True)
         web_dir = PROJECT_ROOT / "web"
         npm_cmd = shutil.which("npm.cmd") or shutil.which("npm") or "npm"
 
+        if not (web_dir / "node_modules").exists():
+            print("[2/3] First-run setup: installing web dependencies (npm install)...", flush=True)
+            subprocess.run(f'"{npm_cmd}" install', cwd=str(web_dir), shell=True, check=True)
+
+        if not (web_dir / ".next" / "BUILD_ID").exists():
+            print("[2/3] First-run setup: building web UI (npm run build)...", flush=True)
+            build_env = os.environ.copy()
+            build_env["DESKTOP_MODE"] = "1"
+            subprocess.run(f'"{npm_cmd}" run build', cwd=str(web_dir), env=build_env, shell=True, check=True)
+
+        print(f"[2/3] Launching web interface on http://localhost:{WEB_PORT}...", flush=True)
         web_env = os.environ.copy()
         web_env["DESKTOP_MODE"] = "1"
+        web_log_path = PROJECT_ROOT / "web_desktop.log"
+        web_log = open(web_log_path, "w", encoding="utf-8")
         web_proc = subprocess.Popen(
             f'"{npm_cmd}" start',
             cwd=str(web_dir),
             env=web_env,
             shell=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=web_log,
+            stderr=subprocess.STDOUT,
             creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
         )
         processes.append(web_proc)
@@ -110,9 +122,13 @@ def main() -> None:
         print(f"[2/3] Web interface is active on port {WEB_PORT}.", flush=True)
 
     # 3. Wait for services to be ready and launch browser
-    print("[3/3] Opening browser at http://localhost:3000/generate ...", flush=True)
-    time.sleep(1.0)
-    open_default_browser("http://localhost:3000/generate")
+    print("[3/3] Waiting for backend & web UI to become ready...", flush=True)
+    wait_for_service(f"http://127.0.0.1:{API_PORT}/api/version", timeout=20.0)
+    if not wait_for_service(f"http://127.0.0.1:{WEB_PORT}", timeout=25.0):
+        print("[ERROR] Web UI did not start on port 3000. Check web_desktop.log for details.", flush=True)
+    else:
+        print("[3/3] Opening browser at http://localhost:3000/studio ...", flush=True)
+        open_default_browser("http://localhost:3000/studio")
 
     print("=" * 60, flush=True)
     print("  Cheatsheet is active and open in your default browser!", flush=True)
