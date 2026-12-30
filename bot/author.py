@@ -12,10 +12,13 @@ from the combined summaries.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
+import random
 import re
+import tempfile
 import time
 from pathlib import Path
 from typing import Optional, Callable
@@ -1061,6 +1064,47 @@ def _get_cooldown_lock():
     return _GEMINI_COOLDOWN_LOCK
 
 
+class GeminiBusy(RuntimeError):
+    """Transient upstream failure after the per-request retry budget."""
+
+    def __init__(self, seconds: int):
+        super().__init__("Gemini is temporarily busy. Please retry later.")
+        self.retry_after_seconds = max(60, seconds)
+
+
+def _gemini_retry_delay(response) -> int:
+    """Respect both HTTP Retry-After and Gemini's RetryInfo when present."""
+    after = response.headers.get("Retry-After", "")
+    delay = int(after) if after.isdecimal() else 0
+    try:
+        for detail in response.json()["error"].get("details", []):
+            seconds = str(detail.get("retryDelay", ""))
+            if re.fullmatch(r"\d+(?:\.\d+)?s", seconds):
+                delay = max(delay, math.ceil(float(seconds[:-1])))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        pass  # A busy gateway can return HTML.
+    return delay
+
+
+def _post_gemini(url, payload, headers, timeout_sec):
+    """Keep overload retries on the same request. Never log prompts or keys."""
+    import requests
+
+    for attempt in range(5):
+        response = requests.post(url, json=payload, headers=headers,
+                                 timeout=timeout_sec, allow_redirects=False)
+        status = response.status_code
+        if status != 408 and not 500 <= status < 600:
+            return response
+        delay = _gemini_retry_delay(response)
+        if attempt == 4 or delay > 45:
+            print(f"[gemini] HTTP {status}, deferring busy request", flush=True)
+            raise GeminiBusy(delay)
+        pause = max(delay, 4 * 2**attempt) + random.uniform(0, 2)
+        print(f"[gemini] HTTP {status}, retry {attempt + 1}/4 in {pause:.1f}s", flush=True)
+        time.sleep(pause)
+
+
 def _author_gemini(system: str, user: str, *, max_tokens: int = 8000,
                    cost_sink: Optional[dict] = None,
                    tools: Optional[list] = None,
@@ -1075,8 +1119,6 @@ def _author_gemini(system: str, user: str, *, max_tokens: int = 8000,
       3. Tertiary:  gemini-3.1-flash-lite-preview
       4. Backup:    gemini-flash-lite-latest / gemini-flash-latest
     """
-    import requests
-    import time
     from bot.config import GEMINI_API_KEY, GEMINI_API_KEYS, AUTHORING_MODEL
     
     # Active production endpoints only (prevents 404/deprecated-model failures)
@@ -1116,7 +1158,7 @@ def _author_gemini(system: str, user: str, *, max_tokens: int = 8000,
             for model in models_to_try:
                 if not ignore_cooldown and (api_key, model) in cooled_pairs:
                     continue
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
                 
                 payload = {
                     "contents": [
@@ -1137,11 +1179,11 @@ def _author_gemini(system: str, user: str, *, max_tokens: int = 8000,
                 if tools:
                     payload["tools"] = tools
                 
-                headers = {"Content-Type": "application/json"}
+                headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
                 
                 for attempt in range(1, 3):
                     try:
-                        resp = requests.post(url, json=payload, headers=headers, timeout=timeout_sec)
+                        resp = _post_gemini(url, payload, headers, timeout_sec)
                         if resp.status_code == 200:
                             data = resp.json()
                             cands = data.get("candidates") or []
@@ -1167,7 +1209,7 @@ def _author_gemini(system: str, user: str, *, max_tokens: int = 8000,
                             print(f"[author] gemini {model} returned {resp.status_code} with tools, retrying without tools...", flush=True)
                             p_no_tools = dict(payload)
                             p_no_tools.pop("tools", None)
-                            r2 = requests.post(url, json=p_no_tools, headers=headers, timeout=timeout_sec)
+                            r2 = _post_gemini(url, p_no_tools, headers, timeout_sec)
                             if r2.status_code == 200:
                                 data = r2.json()
                                 text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
@@ -1182,11 +1224,10 @@ def _author_gemini(system: str, user: str, *, max_tokens: int = 8000,
                                             cost_sink.get("tokens_out", 0) + int(usage.get("candidatesTokenCount", 0))
                                         )
                                     return text
-                            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text}")
-                        elif resp.status_code in (404, 503, 429):
-                            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text}")
-                        else:
-                            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text}")
+                            resp = r2
+                        raise RuntimeError(f"Gemini HTTP {resp.status_code}")
+                    except GeminiBusy:
+                        raise
                     except Exception as exc:
                         last_err = exc
                         error_msg = str(exc).casefold()
@@ -1195,12 +1236,14 @@ def _author_gemini(system: str, user: str, *, max_tokens: int = 8000,
                         if any(err_token in error_msg for err_token in ("403", "404", "503", "429", "permission_denied", "api_key_service_blocked", "resource_exhausted", "quota", "not found", "unavailable")):
                             ttl = 300.0 if ("429" in error_msg or "quota" in error_msg or "404" in error_msg) else 45.0
                             with lock:
-                                _GEMINI_COOLDOWN[(api_key, model)] = time.time() + ttl
-                            print(f"[author] gemini {model} (key ...{api_key[-6:]}) rate limited ({exc}); rotating key/model", flush=True)
+                                pair = (api_key, model)
+                                _GEMINI_COOLDOWN[pair] = max(_GEMINI_COOLDOWN.get(pair, 0), time.time() + ttl)
+                            print(f"[author] gemini {model} unavailable ({exc}); rotating key/model", flush=True)
                             break
                         if "timed out" in error_msg or "timeout" in error_msg:
                             with lock:
-                                _GEMINI_COOLDOWN[(api_key, model)] = time.time() + 45.0
+                                pair = (api_key, model)
+                                _GEMINI_COOLDOWN[pair] = max(_GEMINI_COOLDOWN.get(pair, 0), time.time() + 45.0)
                             print(f"[author] gemini {model} attempt {attempt}/2 timed out; rotating key/model", flush=True)
                             break
                             
@@ -1477,10 +1520,40 @@ def author_marathon_handbook(transcript: str, *, title_hint: Optional[str] = Non
 
 # --- public API --------------------------------------------------------------
 
+def _read_revision_section(path: Path, index: int) -> Optional[dict]:
+    """A bad checkpoint must not prevent a fresh request for this section."""
+    try:
+        section = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(section, dict) or section.get("index") != index:
+            return None
+        text, usage = section.get("content"), section.get("usage")
+        if not isinstance(text, str) or not text.strip() or not isinstance(usage, dict):
+            return None
+        if any(type(usage.get(k, 0)) is not int or usage.get(k, 0) < 0
+               for k in ("tokens_in", "tokens_out")):
+            return None
+        return section
+    except (OSError, ValueError):
+        return None
+
+
+def _save_revision_section(path: Path, section: dict) -> None:
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8",
+                                         delete=False)
+    temp = Path(stream.name)
+    try:
+        with stream:
+            json.dump(section, stream, ensure_ascii=False)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def author_refined_cheatsheet(transcript_path: Path, *, title_hint: Optional[str] = None,
                               duration_seconds: Optional[float] = None,
                               on_progress: ProgressFn = None,
-                              cost_sink: Optional[dict] = None) -> str:
+                              cost_sink: Optional[dict] = None,
+                              resume_dir: Optional[Path] = None) -> str:
     """Author exhaustive, high-density Refined Revision Cheatsheet ("Seedhi Baat No Bakwaas")."""
     transcript = Path(transcript_path).read_text(encoding="utf-8")
     
@@ -1502,23 +1575,52 @@ def author_refined_cheatsheet(transcript_path: Path, *, title_hint: Optional[str
             win_text = "\n\n".join(raw_chunks[start_c:end_c])
             window_inputs.append((w_idx, start_c, end_c, win_text))
             
+        gemini = AUTHORING_PROVIDER == "gemini"
+        if gemini and resume_dir is not None:
+            resume_dir.mkdir(mode=0o700, exist_ok=True)
+
         def _process_win(w_idx: int, s_c: int, e_c: int, text: str) -> dict:
             user_msg = f"COURSE TITLE: {title_hint or 'Lecture'}\nPART: {w_idx+1}/{num_windows} (Chunks {s_c+1}-{e_c})\n\nTRANSCRIPT:\n{text}\n\nINSTRUCTION: Output high-density revision markdown. 100% facts, zero fluff."
-            raw_out = _author(REFINED_CHEATSHEET_SYSTEM, user_msg, max_tokens=8000, cost_sink=cost_sink)
-            return {"index": w_idx, "content": strip_wrappers(raw_out)}
+            checkpoint = None
+            if gemini and resume_dir is not None:
+                inputs = [AUTHORING_MODEL, REFINED_CHEATSHEET_SYSTEM, user_msg, 8000]
+                digest = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+                checkpoint = resume_dir / f"{w_idx:03}-{digest}.json"
+                saved = _read_revision_section(checkpoint, w_idx)
+                if saved is not None:
+                    return saved
+            usage = {}
+            raw_out = _author(REFINED_CHEATSHEET_SYSTEM, user_msg, max_tokens=8000, cost_sink=usage)
+            section = {"index": w_idx, "content": strip_wrappers(raw_out), "usage": usage}
+            if not section["content"].strip():
+                raise RuntimeError("Empty revision section")
+            if checkpoint is not None:
+                _save_revision_section(checkpoint, section)
+            return section
 
         results = []
-        max_workers = min(7, num_windows)
+        max_workers = min(2 if gemini else 7, num_windows)
         with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
-            future_to_idx = {executor.submit(_process_win, *inp): inp[0] for inp in window_inputs}
-            for future in concurrent.futures.as_completed(future_to_idx):
-                results.append(future.result())
-                if on_progress:
-                    on_progress(f"Refined revision synthesized {len(results)}/{num_windows} sections...")
+            pending = [executor.submit(_process_win, *inp) for inp in window_inputs]
+            try:
+                for future in concurrent.futures.as_completed(pending):
+                    results.append(future.result())
+                    if on_progress:
+                        on_progress(f"Refined revision synthesized {len(results)}/{num_windows} sections...")
+            finally:
+                for future in pending:
+                    future.cancel()
                     
         results.sort(key=lambda x: x["index"])
         assembled = []
         for r in results:
+            # Count cached and newly written sections once, only after all have succeeded.
+            if cost_sink is not None:
+                for key, value in r["usage"].items():
+                    if key in ("tokens_in", "tokens_out"):
+                        cost_sink[key] = cost_sink.get(key, 0) + value
+                    else:
+                        cost_sink[key] = value
             sec_text = re.sub(r"^#\s+.*?\n", "", r["content"].strip())
             assembled.append(sec_text)
             
