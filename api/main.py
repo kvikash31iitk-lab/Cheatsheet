@@ -102,6 +102,7 @@ from scripts.build_mcq_handbook import build as build_mcq  # noqa: E402
 from scripts.build_structured_notes import build as build_structured_notes  # noqa: E402
 from scripts.run_local_job import run_url_job  # noqa: E402
 from bot.author import (  # noqa: E402
+    GeminiBusy,
     author_book,
     author_cheatsheet,
     author_mcq,
@@ -2402,14 +2403,26 @@ async def _run_job(job_id: str) -> None:
 
         emit("Authoring notes", 0.72)
         if kind == "cheatsheet_refined":
-            md_text = await asyncio.to_thread(
-                author_refined_cheatsheet,
-                result["transcript_txt"],
-                title_hint=meta["title"],
-                duration_seconds=meta["duration"],
-                on_progress=lambda m: emit(m, max(progress_state["p"], 0.72)),
-                cost_sink=cost_sink,
-            )
+            # This runner has no external retry queue. Resume only authoring so
+            # an overload never repeats source extraction or wallet operations.
+            for attempt in range(3):
+                try:
+                    md_text = await asyncio.to_thread(
+                        author_refined_cheatsheet,
+                        result["transcript_txt"],
+                        resume_dir=work / ".refined_sections",
+                        title_hint=meta["title"],
+                        duration_seconds=meta["duration"],
+                        on_progress=lambda m: emit(m, max(progress_state["p"], 0.72)),
+                        cost_sink=cost_sink,
+                    )
+                    break
+                except GeminiBusy as exc:
+                    delay = max(60 * (attempt + 1), exc.retry_after_seconds)
+                    if attempt == 2 or delay > 300:
+                        raise
+                    emit(f"Gemini is busy. Resuming saved sections in {delay} seconds.", 0.72)
+                    await asyncio.sleep(delay)
         elif kind == "cheatsheet":
             md_text = await asyncio.to_thread(
                 author_cheatsheet,
