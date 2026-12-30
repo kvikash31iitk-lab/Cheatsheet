@@ -3,10 +3,15 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from bot import author
+from bot import author, config
 
 
 class AuthorLimitTests(unittest.TestCase):
+    def setUp(self):
+        # The Groq client is mocked. Its configuration must be independent of .env.
+        self.enterContext(patch.object(config, "GROQ_API_KEYS", ["test-key"]))
+        self.enterContext(patch.object(config, "GROQ_API_KEY", "test-key"))
+
     def test_strip_reasoning_keeps_final_answer(self):
         self.assertEqual(
             author._strip_reasoning("<think>private work</think>\n# Final"),
@@ -150,7 +155,6 @@ class AuthorLimitTests(unittest.TestCase):
         usage = {}
         with (
             patch.object(author, "AUTHORING_PROVIDER", "codex_cli"),
-            patch.object(author, "GROQ_API_KEY", "configured"),
             patch.object(
                 author,
                 "_author_codex_cli",

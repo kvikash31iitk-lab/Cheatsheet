@@ -401,13 +401,10 @@ def run_url_job(
             prior_author = {}
         author_artifact_matches = bool(
             output_md.is_file()
-            and output_md.stat().st_size > 100
-            and (
-                (prior_author.get("status") == "complete"
-                 and prior_author.get("author_signature") == author_signature
-                 and prior_author.get("markdown_path") == str(output_md.resolve()))
-                or use_cache
-            )
+            and prior_author.get("status") == "complete"
+            and prior_author.get("author_signature") == author_signature
+            and prior_author.get("markdown_path") == str(output_md.resolve())
+            and prior_author.get("markdown_sha256") == _file_sha256(output_md)
         )
         try:
             if not author_artifact_matches:
@@ -428,6 +425,7 @@ def run_url_job(
             emit(f"Authoring {kind} notes...")
             if kind == "cheatsheet_refined":
                 author_kwargs: dict[str, Any] = {
+                    "resume_dir": run_dir / ".refined_sections",
                     "title_hint": title,
                     "duration_seconds": duration_seconds,
                     "on_progress": emit,
@@ -508,8 +506,11 @@ def run_url_job(
             prior_render.get("status") == "complete"
             and prior_render.get("render_signature") == render_signature
             and prior_render.get("pdf_path") == str(output_pdf.resolve())
+            and prior_render.get("markdown_sha256") == markdown_sha256
+            and output_pdf.is_file()
+            and prior_render.get("pdf_sha256") == _file_sha256(output_pdf)
         )
-        if output_pdf.is_file():
+        if artifact_matches:
             try:
                 pdf_quality = validate_pdf_artifact(output_pdf)
                 emit(f"Reusing rendered PDF: {output_pdf}")
@@ -576,6 +577,7 @@ def run_url_job(
                 reused=False,
                 render_signature=render_signature,
                 markdown_sha256=markdown_sha256,
+                pdf_sha256=_file_sha256(output_pdf),
                 pdf_path=str(output_pdf.resolve()),
                 **pdf_quality,
             )

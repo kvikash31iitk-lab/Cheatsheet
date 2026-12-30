@@ -52,6 +52,10 @@ class YtDlpClientTests(unittest.TestCase):
             (12.0, 24.0, 48.0),
         )
 
+    def test_inaccessible_optional_cookie_directory_allows_anonymous_use(self):
+        with patch.object(Path, "is_file", side_effect=[False, PermissionError()]):
+            self.assertIsNone(ytdlp_client._cookies_path(self.env()))
+
     def test_invalid_network_retry_delay_values_fall_back_to_default(self):
         self.assertEqual(
             ytdlp_client._network_retry_delays(
@@ -356,7 +360,10 @@ class YtDlpClientTests(unittest.TestCase):
             stderr=f"ProxyError while connecting via {proxy}: connection refused",
         )
 
-        with self.assertLogs("scripts.ytdlp_client", level="INFO") as captured:
+        with (
+            patch("scripts.ytdlp_client.time.sleep"),
+            self.assertLogs("scripts.ytdlp_client", level="INFO") as captured,
+        ):
             with self.assertRaises(ytdlp_client.YtDlpError) as raised:
                 ytdlp_client.run_ytdlp(
                     ["URL"],
@@ -451,8 +458,10 @@ from scripts import transcribe_with_frames  # noqa: E402
 
 
 class PipelineYtDlpIntegrationTests(unittest.TestCase):
-    @patch("scripts.transcribe_with_frames.run_ytdlp")
-    def test_metadata_uses_shared_runner(self, run_mock):
+    @patch("scripts.transcribe_with_frames.urlopen", side_effect=OSError("offline"))
+    @patch("scripts.transcribe_with_frames._fetch_captions_with_transcript_api", return_value=[])
+    @patch("scripts.transcribe_with_frames.run_ytdlp_profiles")
+    def test_metadata_uses_shared_runner(self, run_mock, captions_mock, urlopen_mock):
         run_mock.return_value = completed(
             0,
             stdout="abcdefghijk\nA title with | punctuation\n123.5\n",
@@ -462,8 +471,9 @@ class PipelineYtDlpIntegrationTests(unittest.TestCase):
 
         self.assertEqual(
             result,
-            {"id": "abcdefghijk", "title": "A title with | punctuation", "duration": 123.5},
+            {"id": "abcdefghijk", "title": "A title with | punctuation", "channel": "", "duration": 123.5},
         )
+        run_mock.assert_called_once()
         self.assertEqual(run_mock.call_args.kwargs["operation"], "read video information")
 
     @patch("scripts.transcribe_with_frames.run_ytdlp_profiles")

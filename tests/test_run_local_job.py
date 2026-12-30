@@ -196,14 +196,29 @@ class LocalJobFlowTests(unittest.TestCase):
                 progress=False,
             )
 
-        self.assertEqual(first["pdf_path"], second["pdf_path"])
-        self.assertEqual(second["pdf_path"], third["pdf_path"])
-        # A tampered markdown file invalidates the author-stage hash. The
-        # deterministic replacement matches the already validated PDF hash,
-        # so authoring repeats but rendering need not.
-        self.assertEqual(author_mock.call_count, 2)
-        self.assertEqual(render_mock.call_count, 1)
-        self.assertEqual(pipeline_mock.call_count, 3)
+            self.assertEqual(first["pdf_path"], second["pdf_path"])
+            self.assertEqual(second["pdf_path"], third["pdf_path"])
+            # The regenerated markdown matches the original PDF's input.
+            self.assertEqual(author_mock.call_count, 2)
+            self.assertEqual(render_mock.call_count, 1)
+            self.assertEqual(pipeline_mock.call_count, 3)
+
+            # A different but readable PDF must not pass as the original.
+            pdf_path = Path(third["pdf_path"])
+            pdf_path.write_bytes(pdf_path.read_bytes() + b"\n% replaced\n")
+            run_url_job(validate_mock.return_value, work_root=root,
+                        use_cached_pipeline=False, progress=False)
+            self.assertEqual(author_mock.call_count, 2)
+            self.assertEqual(render_mock.call_count, 2)
+
+            # A new source and new markdown require a new PDF at the same path.
+            transcript.write_text("A new transcript with enough material for a changed lecture.",
+                                  encoding="utf-8")
+            author_mock.return_value = "# New topic\n\n" + ("New course material. " * 30)
+            run_url_job(validate_mock.return_value, work_root=root,
+                        use_cached_pipeline=False, progress=False)
+            self.assertEqual(author_mock.call_count, 3)
+            self.assertEqual(render_mock.call_count, 3)
 
 
 if __name__ == "__main__":
