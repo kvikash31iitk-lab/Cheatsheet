@@ -1283,6 +1283,9 @@ def _author(system: str, user: str, *, max_tokens: int = 8000,
             return _author_gemini(
                 system, user, max_tokens=max_tokens, cost_sink=cost_sink, tools=tools, key_offset=key_offset
             )
+        except GeminiBusy:
+            # The job runner resumes saved sections after the provider's cooldown.
+            raise
         except Exception as exc:
             if GROQ_API_KEY:
                 print(f"[author] gemini failed ({exc}); falling back to groq llama/qwen immediately", flush=True)

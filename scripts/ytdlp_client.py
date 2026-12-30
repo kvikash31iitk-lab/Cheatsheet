@@ -491,10 +491,8 @@ def _is_explicit_bot_challenge(output: str) -> bool:
             "sign in to confirm you're not a bot",
             "sign in to confirm you are not a bot",
             "sign in to confirm youâ€™re not a bot",
-            "sign in to confirm",
             "confirm you're not a bot",
-            "not a bot",
-            "use --cookies",
+            "confirm you are not a bot",
         )
     )
 
@@ -544,18 +542,17 @@ def _public_message(kind: YtDlpFailureKind, operation: str) -> str:
 def _cookies_path(env: Mapping[str, str] | None = None) -> Path | None:
     source = os.environ if env is None else env
     raw = source.get("YT_COOKIES_PATH", "").strip()
-    if raw:
-        path = Path(raw)
-        if path.is_file():
-            return path
-    # 1. Project root cookies.txt (written by admin panel upload)
-    project_cookies = Path(__file__).resolve().parent.parent / "cookies.txt"
-    if project_cookies.is_file():
-        return project_cookies
-    # 2. System default cookies path (/home/botuser/cookies.txt)
-    default_path = Path(DEFAULT_COOKIES_PATH)
-    if default_path.is_file():
-        return default_path
+    candidates = [Path(raw)] if raw else []
+    candidates.extend((Path(__file__).resolve().parent.parent / "cookies.txt",
+                       Path(DEFAULT_COOKIES_PATH)))
+    for path in candidates:
+        try:
+            if path.is_file():
+                return path
+        except PermissionError:
+            # A restricted home directory must not block an anonymous request
+            # or silently switch to a different account.
+            return None
     return None
 
 
