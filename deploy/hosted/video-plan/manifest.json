@@ -1,0 +1,62 @@
+{
+  "api/main.py": {
+    "before": "ccbe765abdac8cc708e6cc74a39049e4debfc09e933593f79f89ebb1e6208da6",
+    "after": "2140e456efbf36c4f3483b4f48c361491c51c92909566584643c3fadef558013"
+  },
+  "api/models.py": {
+    "before": "5030fb8b5da7289e71f194911e06e76b4a5e6da5da369c2cb12be3ca610262e3",
+    "after": "357a864150805ac8021e86c04ca98a03b56f8614012100c4b8e850c4500ef1e4"
+  },
+  "api/video_plan.py": {
+    "before": null,
+    "after": "96de905f4b209051219683224462eddb5cf93b3340ddf17a30290e10f1aadf93"
+  },
+  "api/video_queue.py": {
+    "before": "51c9ae7e6a2bf211eb31bdbffdad124ab57b8c718b2fed7a3f97cb72da5c95e0",
+    "after": "d467b3e0c16a2bf7aa7aad34162850528047609605fce2f020a0aef52821c769"
+  },
+  "bot/author.py": {
+    "before": "efbef3ee03b0282860246ef23724b8f8a1d3559c80825dfb28521968e341fa8c",
+    "after": "5c1af9dfaf4efe139e0826b637c5e4d396da4676cff45b0dd3ec658340f7058a"
+  },
+  "bot/personal.py": {
+    "before": null,
+    "after": "23df1aff5f962e2ce8dfd8a8fe1fd4b84b274bad472b407b1cade9de599ed1aa"
+  },
+  "requirements.txt": {
+    "before": "b991586a670d0ed42c41ccd4615edd99566b53644cf3350ff45e6aef0d9eb75a",
+    "after": "7c68b4df7f4ad1977fb2a0a440f392951d20fc702900a0a79a3ff1f743fd63cf"
+  },
+  "tests/__init__.py": {
+    "before": null,
+    "after": "7c57e8c7d326ef14ddfc5164aab54ce7fbf82f23d6dd1743e28e5f20fbab30bf"
+  },
+  "tests/test_video_plan.py": {
+    "before": null,
+    "after": "c16e0c778807c9d613e7a26f369de4b7d2a908fffaa4741fe3f31a44105af85a"
+  },
+  "web/app/dashboard/page.tsx": {
+    "before": "de659cfbc5fdfd4eb97e6ff1d1deebb8de89f5b2591d7f6f6dad209edcba9a93",
+    "after": "a896610aa209a0eec0f43c07f12c227c8bf3f194898de28e6bf5814e59d5c8d2"
+  },
+  "web/app/generate/page.tsx": {
+    "before": "1c65a10efb13f582667a56e4fc010b7ec7939f61dc16109bd5afcdf4bfe98c67",
+    "after": "092336d883041f92423b7f4d1077d8f8b12e2451cd246fcd9cb5df79be585602"
+  },
+  "web/app/new/page.tsx": {
+    "before": "895f21ca7cebb8824a93f082c738f38d73ab759e12f6516bf58ad8755e74ef2a",
+    "after": "a9881e4c73c2afaff5e739e862ea2a824192f418eed43e0ec4d3c4eb2cfc63c5"
+  },
+  "web/app/wallet/page.tsx": {
+    "before": "13dcb109bdaf95a6661a42327e8c9c49887656d2555030d7bdbd0635f43c7282",
+    "after": "c7a40a4570f67784b68780d369654ea342be25b2b5ca76f36cf59ffbe9201a67"
+  },
+  "web/components/video-allowance.tsx": {
+    "before": null,
+    "after": "32c05531c903d6fa0d2336ec0d86183c02533011249155ed9fecc58a51c6dfce"
+  },
+  "web/lib/api.ts": {
+    "before": "e41bfc7af961f2a30f3edb96947e8d6da41168242e4f4e695cd33a5e3946bea3",
+    "after": "68deacdffe8cda656ca990e08658ae168193a7a6419ef4c4ffece27a163bcfca"
+  }
+}
