@@ -1,7 +1,7 @@
 {
   "api/main.py": {
     "before": "ccbe765abdac8cc708e6cc74a39049e4debfc09e933593f79f89ebb1e6208da6",
-    "after": "2140e456efbf36c4f3483b4f48c361491c51c92909566584643c3fadef558013"
+    "after": "3247742efa21963b7cb79807e061333ba3cce799a3553b05d7fe9fa4207d252b"
   },
   "api/models.py": {
     "before": "5030fb8b5da7289e71f194911e06e76b4a5e6da5da369c2cb12be3ca610262e3",
@@ -9,7 +9,7 @@
   },
   "api/video_plan.py": {
     "before": null,
-    "after": "96de905f4b209051219683224462eddb5cf93b3340ddf17a30290e10f1aadf93"
+    "after": "5386e1beeff111b95b310b55a1352ef332ddde65e2b3edec67cf16c154f9389c"
   },
   "api/video_queue.py": {
     "before": "51c9ae7e6a2bf211eb31bdbffdad124ab57b8c718b2fed7a3f97cb72da5c95e0",
@@ -33,7 +33,7 @@
   },
   "tests/test_video_plan.py": {
     "before": null,
-    "after": "c16e0c778807c9d613e7a26f369de4b7d2a908fffaa4741fe3f31a44105af85a"
+    "after": "7aa7ba1c239e6a03babb5c1216d75dfd4048db38093c3bf27157ee94533567b4"
   },
   "web/app/dashboard/page.tsx": {
     "before": "de659cfbc5fdfd4eb97e6ff1d1deebb8de89f5b2591d7f6f6dad209edcba9a93",
@@ -45,7 +45,7 @@
   },
   "web/app/new/page.tsx": {
     "before": "895f21ca7cebb8824a93f082c738f38d73ab759e12f6516bf58ad8755e74ef2a",
-    "after": "a9881e4c73c2afaff5e739e862ea2a824192f418eed43e0ec4d3c4eb2cfc63c5"
+    "after": "4255724414616c479d2be0135a007453bda66e909d2bf48434d8eb235240b309"
   },
   "web/app/wallet/page.tsx": {
     "before": "13dcb109bdaf95a6661a42327e8c9c49887656d2555030d7bdbd0635f43c7282",
@@ -53,7 +53,7 @@
   },
   "web/components/video-allowance.tsx": {
     "before": null,
-    "after": "32c05531c903d6fa0d2336ec0d86183c02533011249155ed9fecc58a51c6dfce"
+    "after": "60bf3ebf0070db9428fe346177a12d18e583e342532e518d6b2f982c906ff00b"
   },
   "web/lib/api.ts": {
     "before": "e41bfc7af961f2a30f3edb96947e8d6da41168242e4f4e695cd33a5e3946bea3",

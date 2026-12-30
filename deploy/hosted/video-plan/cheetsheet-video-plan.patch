@@ -64,7 +64,38 @@ diff --git a/api/main.py b/api/main.py
  
      url: str = Field(..., min_length=10)
  
-@@ -1393,6 +1410,7 @@
+@@ -1301,6 +1318,7 @@
+ # Tiny in-memory cache so refreshing the page or trying multiple kinds for the
+ # same URL doesn't re-spawn yt-dlp every time. Keyed by URL, capped at 256.
+ _PREVIEW_CACHE: dict[str, dict[str, Any]] = {}
++_PREVIEW_LIMIT = asyncio.Semaphore(3)
+ 
+ 
+ async def _check_block_rules(
+@@ -1359,7 +1377,11 @@
+         out = dict(_PREVIEW_CACHE[url])
+     else:
+         try:
+-            meta = await asyncio.to_thread(fetch_metadata, url, allow_ytdlp=False)
++            if video_plan.active():
++                async with _PREVIEW_LIMIT:
++                    meta = await asyncio.to_thread(video_plan.preview_video, url)
++            else:
++                meta = await asyncio.to_thread(fetch_metadata, url, allow_ytdlp=False)
+         except YtDlpError as exc:
+             raise HTTPException(502, exc.public_message) from None
+         except Exception:
+@@ -1375,7 +1397,8 @@
+         }
+         if len(_PREVIEW_CACHE) > 256:
+             _PREVIEW_CACHE.clear()
+-        _PREVIEW_CACHE[url] = out
++        if out["duration_seconds"]:
++            _PREVIEW_CACHE[url] = out
+ 
+     await _check_block_rules(s, out.get("title"), out.get("channel"))
+ 
+@@ -1393,6 +1416,7 @@
  @app.post("/api/generate")
  async def create_generation(
      req: CreateRequest,
@@ -72,7 +103,7 @@ diff --git a/api/main.py b/api/main.py
      idempotency_key: str | None = Header(default=None),
      user: User = Depends(current_user),
      s: AsyncSession = Depends(get_session),
-@@ -1452,12 +1470,15 @@
+@@ -1452,12 +1476,15 @@
          features=json.dumps(norm_features) if norm_features else None,
      )
      from api.video_queue import enqueue
@@ -89,7 +120,7 @@ diff --git a/api/main.py b/api/main.py
      idempotency_key: str | None = Header(default=None),
      user: User = Depends(current_user),
      s: AsyncSession = Depends(get_session),
-@@ -1509,7 +1530,9 @@
+@@ -1509,7 +1536,9 @@
          features=json.dumps(NEW_ENGINE_FEATURES),
      )
      from api.video_queue import enqueue
@@ -100,7 +131,7 @@ diff --git a/api/main.py b/api/main.py
  
  
  class ArticleGenerateRequest(BaseModel):
-@@ -1579,7 +1602,7 @@
+@@ -1579,7 +1608,7 @@
      changed = await s.execute(sa_update(VideoTask).where(
          VideoTask.job_id == job_id, VideoTask.job_id.in_(eligible),
          VideoTask.lease_owner.is_(None), VideoTask.phase != "cancelled"
@@ -109,7 +140,7 @@ diff --git a/api/main.py b/api/main.py
      if changed.rowcount != 1:
          raise HTTPException(409, "Job cannot be cancelled")
      task = await s.get(VideoTask, job_id)
-@@ -2117,6 +2140,15 @@
+@@ -2117,6 +2146,15 @@
                  or (free_beta() and not beta_member(user))):
              raise ValueError("Account blocked")
          _check_block_rules_sync(s, title, channel)
@@ -125,7 +156,7 @@ diff --git a/api/main.py b/api/main.py
          if task.billing_state != "pending":
              logger.info(json.dumps(dict(job_id=job_id, event="duplicate_debit_prevented")))
              return
-@@ -2124,7 +2156,10 @@
+@@ -2124,7 +2162,10 @@
          # A beta request reserved at admission stays free across retries,
          # day boundaries and even a later change to the billing mode.
          reserved = gen.was_free and task.quota_reserved_at is not None
@@ -137,7 +168,7 @@ diff --git a/api/main.py b/api/main.py
              # Legacy pending jobs can predate admission-time reservations.
              if _daily_used_sync(s, user.id)[bucket] >= _free_limits_for_sync(user)[bucket]:
                  raise ValueError("Daily free beta limit reached")
-@@ -2369,7 +2404,7 @@
+@@ -2369,7 +2410,7 @@
          backend = str(app_settings.get_sync("whisper_backend") or "local")
          tokens_in = int(cost_sink.get("tokens_in", 0))
          tokens_out = int(cost_sink.get("tokens_out", 0))
@@ -146,7 +177,7 @@ diff --git a/api/main.py b/api/main.py
          transcription_cost = (
              0
              if transcript_provider in {
-@@ -2693,7 +2728,7 @@
+@@ -2693,7 +2734,7 @@
          backend = str(app_settings.get_sync("whisper_backend") or "local")
          tokens_in = int(cost_sink.get("tokens_in", 0))
          tokens_out = int(cost_sink.get("tokens_out", 0))
@@ -170,7 +201,7 @@ diff --git a/api/video_plan.py b/api/video_plan.py
 new file mode 100644
 --- /dev/null
 +++ b/api/video_plan.py
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,142 @@
 +"""Admission and one-job authoring credentials for the hosted beta."""
 +import json
 +import math
@@ -220,7 +251,41 @@ new file mode 100644
 +        raise PlanError("Videos over 30 minutes need a personal API key. Start again with your key.")
 +
 +
-+def verify_video(url):
++def preview_video(url):
++    """Use public player metadata for the exact video. Never trust caption length."""
++    import requests
++    from scripts.transcribe_with_frames import extract_video_id
++    video_id = extract_video_id(url)
++    proxy = os.getenv("YTDLP_PROXY_URL", "")
++    try:
++        with requests.Session() as client:
++            client.trust_env = False
++            response = client.get("https://www.youtube.com/watch", params={"v": video_id},
++                                  proxies={"https": proxy} if proxy else {},
++                                  timeout=(4, 6), allow_redirects=False,
++                                  headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en-US,en;q=0.9"})
++            if response.status_code == 200:
++                html = response.text
++                for match in re.finditer(r'"videoDetails"\s*:\s*\{', html):
++                    data, _ = json.JSONDecoder().raw_decode(html, match.end() - 1)
++                    if data.get("videoId") != video_id or data.get("isLive"):
++                        continue
++                    seconds = int(data.get("lengthSeconds") or 0)
++                    if seconds > 0 and data.get("title"):
++                        return dict(id=video_id, title=data["title"], channel=data.get("author", ""),
++                                    duration=seconds)
++    except (requests.RequestException, ValueError, TypeError):
++        pass
++    from scripts.transcribe_with_frames import fetch_metadata
++    meta = fetch_metadata(url, allow_ytdlp=False)
++    try:
++        seconds = reported_seconds(url)
++    except PlanError:
++        seconds = 0
++    return dict(meta, duration=seconds)
++
++
++def reported_seconds(url):
 +    # Caption timestamps are only a preview and may end well before the video.
 +    from scripts.transcribe_with_frames import extract_video_id, run_ytdlp_profiles
 +    result = run_ytdlp_profiles(
@@ -236,6 +301,13 @@ new file mode 100644
 +        seconds = float(parts[1])
 +    except ValueError:
 +        seconds = 0
++    if not math.isfinite(seconds) or seconds <= 0:
++        raise PlanError("Cannot verify video duration.")
++    return seconds
++
++
++def verify_video(url):
++    seconds = reported_seconds(url)
 +    check_duration(seconds)
 +    return seconds
 +
@@ -729,7 +801,7 @@ diff --git a/tests/test_video_plan.py b/tests/test_video_plan.py
 new file mode 100644
 --- /dev/null
 +++ b/tests/test_video_plan.py
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,278 @@
 +"""Standalone integration checks. Run as python -m tests.test_video_plan."""
 +import asyncio
 +import os
@@ -868,6 +940,27 @@ new file mode 100644
 +            main._price_and_charge(job, kind, 1800, "test", "")
 +            self.assertEqual(await self.left(), 2)
 +            await self.client.post(f"/api/jobs/{job}/cancel")
++
++    async def test_exact_preview(self):
++        main._PREVIEW_CACHE.clear()
++        with patch("requests.Session.get") as watch:
++            watch.return_value.status_code = 200
++            watch.return_value.text = ('{"videoDetails":{"videoId":"jNQXAC9IVRw",'
++                                      '"lengthSeconds":"16012","title":"Lecture"}}')
++            result = await self.client.post("/api/preview", json={"url": URL})
++            self.assertEqual(result.status_code,200)
++            self.assertEqual(result.json()["duration_seconds"],16012)
++            self.assertEqual(await self.left(),3)
++        main._PREVIEW_CACHE.clear()
++        with patch("requests.Session.get") as watch, patch("scripts.transcribe_with_frames.fetch_metadata") as fallback, \
++             patch("scripts.transcribe_with_frames.run_ytdlp_profiles") as tool:
++            watch.return_value.status_code = 200
++            watch.return_value.text = '{"videoDetails":{"videoId":"wrong","lengthSeconds":"12","title":"Unrelated"}}'
++            fallback.return_value = dict(title="example",id="jNQXAC9IVRw",duration=15)
++            tool.return_value.stdout = "jNQXAC9IVRw 1810 not_live"
++            self.assertEqual(plan.preview_video(URL)["duration"],1810)
++            tool.return_value.stdout = "jNQXAC9IVRw NA is_live"
++            self.assertEqual(plan.preview_video(URL)["duration"],0)
 +
 +    async def test_source_metadata(self):
 +        with patch("scripts.transcribe_with_frames.run_ytdlp_profiles") as meta:
@@ -1141,19 +1234,27 @@ diff --git a/web/app/new/page.tsx b/web/app/new/page.tsx
 +    if (!me?.video_plan || !YT_RE.test(url.trim()) || jobId) return;
 +    let live = true;
 +    const timer = setTimeout(() => {
-+      getPreview(url.trim()).then(p => { if (live) setSeconds(p.duration_seconds); }).catch(() => {});
++      getPreview(url.trim()).then(p => { if (live) setSeconds(p.duration_seconds); }).catch(() => { if (live) setSeconds(0); });
 +    }, 400);
 +    return () => { live = false; clearTimeout(timer); };
 +  }, [url, me, jobId]);
    const [submitting, setSubmitting] = useState(false);
    const [job, setJob] = useState<Job | null>(null);
    const [error, setError] = useState<string | null>(null);
-@@ -105,11 +121,12 @@
+@@ -92,6 +108,7 @@
+   }, [jobId]);
+ 
+   const valid = YT_RE.test(url.trim());
++  const checkingLength = !!me?.video_plan && valid && seconds === undefined;
+   const active = job?.status.state === 'queued' || job?.status.state === 'running';
+   const done = job?.status.state === 'done' ? job.status : null;
+   const failed = job?.status.state === 'error' ? job.status : null;
+@@ -105,11 +122,12 @@
  
    async function submit(e: FormEvent) {
      e.preventDefault();
 -    if (!valid || submitting) return;
-+    if (!valid || submitting || access.blocked) return;
++    if (!valid || submitting || checkingLength || access.blocked) return;
      setSubmitting(true);
      setError(null);
      try {
@@ -1163,7 +1264,7 @@ diff --git a/web/app/new/page.tsx b/web/app/new/page.tsx
        router.replace(`/new?job=${encodeURIComponent(id)}`);
      } catch (e: unknown) {
        setError(friendlyGenerationError(e));
-@@ -136,7 +153,7 @@
+@@ -136,7 +154,7 @@
              </Tag>
              <h1>Paste one link.<br />Get the finished PDF.</h1>
              <p>
@@ -1172,7 +1273,7 @@ diff --git a/web/app/new/page.tsx b/web/app/new/page.tsx
                transcript first, writes substantial study notes, validates the PDF,
                and keeps completed stages ready for retry.
              </p>
-@@ -160,7 +177,7 @@
+@@ -160,7 +178,7 @@
                <h2>{done ? 'Your PDF is ready.' : active ? 'Building your cheatsheet.' : 'Start with a YouTube URL.'}</h2>
              </div>
              <Tag tone={done ? 'mint' : active ? 'accent' : 'neutral'}>
@@ -1181,7 +1282,7 @@ diff --git a/web/app/new/page.tsx b/web/app/new/page.tsx
              </Tag>
            </div>
  
-@@ -183,12 +200,13 @@
+@@ -183,15 +201,16 @@
                {url && !valid && (
                  <div className="field-error">Paste a complete public YouTube video link.</div>
                )}
@@ -1192,10 +1293,14 @@ diff --git a/web/app/new/page.tsx b/web/app/new/page.tsx
                  size="xl"
                  full
 -                disabled={!valid || submitting}
-+                disabled={!valid || submitting || access.blocked}
++                disabled={!valid || submitting || checkingLength || access.blocked}
                  icon={<Ic.sparkle size={15} />}
                >
-                 {submitting ? 'Starting engine…' : 'Generate professional PDF'}
+-                {submitting ? 'Starting engine…' : 'Generate professional PDF'}
++                {submitting ? 'Starting engine…' : checkingLength ? 'Checking video length…' : 'Generate professional PDF'}
+               </Btn>
+               <div className="form-foot">Usually 1–5 minutes. You can safely leave this page and return.</div>
+             </form>
 diff --git a/web/app/wallet/page.tsx b/web/app/wallet/page.tsx
 --- a/web/app/wallet/page.tsx
 +++ b/web/app/wallet/page.tsx
@@ -1212,7 +1317,7 @@ diff --git a/web/components/video-allowance.tsx b/web/components/video-allowance
 new file mode 100644
 --- /dev/null
 +++ b/web/components/video-allowance.tsx
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,62 @@
 +'use client';
 +
 +import { useEffect, useState } from 'react';
@@ -1228,19 +1333,20 @@ new file mode 100644
 +  const [key, setKey] = useState<PersonalKey>();
 +  const plan = me?.video_plan;
 +  useEffect(() => { setKey(undefined); }, [url]);
++  const unknown = !!plan && seconds === 0;
 +  const long = !!plan && !!seconds && seconds > plan.max_seconds;
-+  const needed = !!plan && (long || plan.remaining === 0);
++  const needed = !!plan && (unknown || long || plan.remaining === 0);
 +  const blocked = key ? !plan?.providers.includes(key.provider) || !key.value.trim() || !key.consent : needed;
 +  return {
 +    key, blocked, clear: () => setKey(undefined),
-+    panel: plan ? <Allowance plan={plan} long={long} selected={key} change={setKey} /> : null,
++    panel: plan ? <Allowance plan={plan} unknown={unknown} long={long} selected={key} change={setKey} /> : null,
 +  };
 +}
 +
-+function Allowance({ plan, long, selected, change }: {
-+  plan: Plan; long: boolean; selected?: PersonalKey; change: (k?: PersonalKey) => void;
++function Allowance({ plan, unknown, long, selected, change }: {
++  plan: Plan; unknown: boolean; long: boolean; selected?: PersonalKey; change: (k?: PersonalKey) => void;
 +}) {
-+  const required = long || !plan.remaining;
++  const required = unknown || long || !plan.remaining;
 +  const options = plan.providers;
 +  return (
 +    <fieldset style={{ margin: '18px 0', padding: '16px 18px', border: '1px solid var(--c-line, #e1d7cb)', borderRadius: 12, minWidth: 0, fontSize: 14, lineHeight: 1.5 }}>
@@ -1248,7 +1354,7 @@ new file mode 100644
 +      <div role="status">
 +        <b>{plan.remaining} of {plan.limit} free generations left today</b>
 +        <div>Videos up to {plan.max_seconds / 60} minutes. Resets at midnight IST.</div>
-+        {required && <p>{long ? 'This video exceeds the free length limit.' : 'Today’s free allowance is used up.'} {options.length ? 'Choose your own API key to continue.' : 'Personal keys are currently unavailable.'}</p>}
++        {required && <p>{unknown ? 'We could not verify the length. Retry the link or use your own key.' : long ? 'This video exceeds the free length limit.' : 'Today’s free allowance is used up.'} {options.length ? 'Choose your own API key to continue.' : 'Personal keys are currently unavailable.'}</p>}
 +      </div>
 +      {!!options.length && <>
 +        <label style={{ display: 'block', margin: '12px 0' }}>Use for this video

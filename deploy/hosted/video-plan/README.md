@@ -7,7 +7,7 @@ This change targets the deployed beta source with `api/video_queue.py` and `api/
 - At most three free generations per invited account per IST calendar day, across all existing shared generation formats including books, documents and articles. The 30-minute ceiling applies only to videos. These settings supersede per-format and unlimited beta allowances while the feature is on. Existing account checks, hourly caps and source restrictions still apply.
 - A pending job reserves one slot. Errors and cancellations release it. Successful jobs and pending retries stay on the day of submission. Personal jobs use no free slots or wallet balance. A user can also explicitly choose a personal key for shorter videos.
 - Both video workflows offer Gemini Flash Lite and Groq GPT-OSS 120B independently. Each requires explicit consent. The personal key applies to note authoring only. Source retrieval, transcription and rendering remain on Cheetsheet. Long transcripts can require multiple calls and can exceed a provider’s free quota. Groq processes smaller sections and spaces calls one minute apart.
-- The worker checks YouTube’s reported length before free video ingestion. The preview may estimate length from captions. Missing or invalid duration cannot authorize a free job. The ingest check runs again before authoring.
+- Preview checks the matching YouTube player's length and falls back to downloader metadata. Set the API's `YTDLP_PROXY_URL` to the existing YouTube relay, as on the worker. An unknown duration cannot authorize free generation. The worker independently checks the video before ingestion and again before authoring.
 
 ## Release controls
 
