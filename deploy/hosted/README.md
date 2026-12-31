@@ -30,3 +30,7 @@ before deploying.
 ## Support email
 
 [Contact form delivery](support-mail/README.md) adds Hostinger notifications for new support requests, with local receipt storage and retry checks.
+
+## Paid credit refund policy and review
+
+[Reviewer access and checks](razorpay-review/README.md) document the seven-day policy, temporary sign-in and fictional samples. Public registration and real top-ups stay on HOLD.
