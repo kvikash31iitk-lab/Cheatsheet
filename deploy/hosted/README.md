@@ -34,3 +34,7 @@ before deploying.
 ## Paid credit refund policy and review
 
 [Reviewer access and checks](razorpay-review/README.md) document the seven-day policy, temporary sign-in and fictional samples. Public registration and real top-ups stay on HOLD.
+
+## Cheetsheet Pro
+
+[Pro membership and verification](pro-membership/README.md) cover the 30-day plan, extra video minutes, free allowance, personal keys and updated sample invoice. Public release and real payment collection remain on HOLD.
