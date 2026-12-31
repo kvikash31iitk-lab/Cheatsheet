@@ -1,0 +1,29 @@
+[Unit]
+Description=Deliver Cheetsheet contact form requests to the support mailbox
+Wants=network-online.target
+After=network-online.target
+ConditionPathIsDirectory=/var/lib/cheetsheet-support
+
+[Service]
+Type=oneshot
+User=botuser
+Group=botuser
+StateDirectory=cheetsheet-mail-delivery
+StateDirectoryMode=0700
+LoadCredential=smtp:/etc/cheatsheet/support-mail/smtp
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/cheetsheet-support-mail/notify.py
+UMask=0077
+TimeoutStartSec=180
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+LimitCORE=0

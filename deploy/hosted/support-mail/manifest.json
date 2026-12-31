@@ -1,0 +1,10 @@
+{
+  "web/app/contact/page.tsx": {
+    "after": "8dfb836ee102e19dae946e044c00594824345b142faccdee302adc372ac46dd0",
+    "before": "3e6f4d0b475cd9e30fc01a76336380331df027422e0b679247eac08078e4f62a"
+  },
+  "web/app/privacy/page.tsx": {
+    "after": "26fa248370d87b7d9e214c026e19b2b99738fb08555caefb13b32f23aadba19a",
+    "before": "1b7d2542d52598df37a845a479108f502c0650d1a90b274cbb15fd76bea79378"
+  }
+}

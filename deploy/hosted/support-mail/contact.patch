@@ -1,0 +1,32 @@
+diff --git a/web/app/contact/page.tsx b/web/app/contact/page.tsx
+index d3e07d3..a0acf78 100644
+--- a/web/app/contact/page.tsx
++++ b/web/app/contact/page.tsx
+@@ -9,12 +9,13 @@ export default function Page() {
+   return <InfoPage topic="contact" lead={lead}>
+     <section>
+       <h2>How can we help?</h2>
++      <p>Use the form to get a reference number, or email <a href="mailto:contact@cheetsheet.tech">contact@cheetsheet.tech</a> directly.</p>
+       <p>For a missing PDF or wallet correction, include the job ID, date and amount if relevant. For a cancellation, send the job ID promptly. Read <Link href="/refunds">which jobs can be stopped</Link>.</p>
+       <ContactForm />
+     </section>
+     <section>
+       <h2>After you send a request</h2>
+-      <p>Save the reference shown after submission. Your message goes to the Cheetsheet support inbox. We use your email for replies. To follow up, send another message with your reference and the same reply address.</p>
++      <p>Save the reference shown after submission. We save your request and send a copy to our support mailbox. We use your email for replies. To follow up, send another message with your reference and the same reply address.</p>
+       <p>For a privacy or copyright concern, choose the relevant subject and describe the material involved. We may ask you to confirm your identity or authority before making changes.</p>
+     </section>
+   </InfoPage>;
+diff --git a/web/app/privacy/page.tsx b/web/app/privacy/page.tsx
+index fc0ff84..e21c0ef 100644
+--- a/web/app/privacy/page.tsx
++++ b/web/app/privacy/page.tsx
+@@ -23,7 +23,7 @@ export default function Page() {
+     </section>
+     <section>
+       <h2>Wallet and support records</h2>
+-      <p>We keep wallet balances, transaction references, amounts and job status to apply credits, correct errors and resolve disputes. Cheetsheet does not accept online top-ups in this beta. The support form stores your reply email, subject, message, time and reference in a private server inbox for review. We use these to investigate and respond to your request. The form temporarily counts submissions by IP address to limit spam.</p>
++      <p>We keep wallet balances, transaction references, amounts and job status to apply credits, correct errors and resolve disputes. Cheetsheet does not accept online top-ups in this beta. The support form stores your reply email, subject, message, time and reference in a private server inbox and sends a copy to our support mailbox hosted by Hostinger. We use these to investigate and respond to your request. The form temporarily counts submissions by IP address to limit spam.</p>
+       <p>If you link Telegram, we use the account link to provide the features you request. You can unlink it in your account. Never include passwords, API keys, card details, OTPs or UPI PINs in a support message.</p>
+     </section>
+     <section>

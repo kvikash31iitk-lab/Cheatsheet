@@ -1,0 +1,74 @@
+{
+  "web/app/about/page.tsx": {
+    "after": "32f2ffda1efce6d7eb9c03fdf53221f0768ee8cf5b6b2ffd5799279bac6ae0d7",
+    "before": null
+  },
+  "web/app/contact/contact-form.tsx": {
+    "after": "c9dad7682841d11223a7d2933f015b6d2bf035d62e13fada0fe2956e83878fa5",
+    "before": null
+  },
+  "web/app/contact/contact.module.css": {
+    "after": "7257cc768d85c3e9ae621df5bcf5e590fb2adb128c828d59c3e505d62aa66bcd",
+    "before": null
+  },
+  "web/app/contact/page.tsx": {
+    "after": "3e6f4d0b475cd9e30fc01a76336380331df027422e0b679247eac08078e4f62a",
+    "before": null
+  },
+  "web/app/contact/request/route.ts": {
+    "after": "84e72c63420defb6f07d61fe40fc8912e41aa51f737b5eb8423f637af0f4a957",
+    "before": null
+  },
+  "web/app/contact/subjects.ts": {
+    "after": "67e2974588aecd1769c574c07ef18674bf2498f195d26c88e8fc912b59bb04b7",
+    "before": null
+  },
+  "web/app/layout.tsx": {
+    "after": "434cb85ab527bd0113acb2fd1c91cc3e59f0df752272a9cb7beff98cbe82c8c0",
+    "before": "acc6798fabe177c686b2bfe9feec8da1d31598c2828c7467eb44ef736c93afbf"
+  },
+  "web/app/login/page.tsx": {
+    "after": "d3f98cf63cc296d34649fe35bd750f544323a74c06aca6225c2808f8c95350f0",
+    "before": "bf61428f60869bd10e1a0fba6b3cddb3ba8200a7eb4ea606b48169cd1fa50847"
+  },
+  "web/app/page.tsx": {
+    "after": "b298c2d2413288b33910a0273147883a3a48dc7ae9133b015b176631c418d87f",
+    "before": "44867355afec12e8539c798160b840f400b93336d53cc9900cb8c046d42b9ce0"
+  },
+  "web/app/pricing/page.tsx": {
+    "after": "1fc91399d5a19e00f40a0f47282d4b2d01049aaa1e708d9ca34b5d6362e0fc5b",
+    "before": null
+  },
+  "web/app/privacy/page.tsx": {
+    "after": "1b7d2542d52598df37a845a479108f502c0650d1a90b274cbb15fd76bea79378",
+    "before": null
+  },
+  "web/app/refunds/page.tsx": {
+    "after": "83e21bfbcc7b7d6bd528aa9de91c1c2625b9dab3968537593fd9cbf310308795",
+    "before": null
+  },
+  "web/app/shipping/page.tsx": {
+    "after": "0a727a6f80d0dbf0e60f8acc18eb6eb8b11da0bfc84ce62f1f803a3a97c34bfa",
+    "before": null
+  },
+  "web/app/terms/page.tsx": {
+    "after": "bae546b7e9e22a034d2b13a5586b737e485e4ba8613192b562b535db743aa6cc",
+    "before": null
+  },
+  "web/app/wallet/page.tsx": {
+    "after": "c4da306b132aea5f08209a05c1f6adfcffa5d64691a21eafca9bbf98706fb018",
+    "before": "6fa1032c08f13d7356c260ee447f0b690f4518069e82adf43242640f5e83ff0c"
+  },
+  "web/components/site-info.module.css": {
+    "after": "08b09521b50e0fd582bb1a91e2264a00c9fd8679074e359d436f449ece9d66b3",
+    "before": null
+  },
+  "web/components/site-info.tsx": {
+    "after": "13b9b8b6a0f576f6e2aaa397edcea77dc5ea28a7b143565cb3b663e741fa246c",
+    "before": null
+  },
+  "web/lib/site-pricing.ts": {
+    "after": "c55da3845f15b3191ba8663948db179e155da2641aa54c8947991459248b1cb7",
+    "before": null
+  }
+}
