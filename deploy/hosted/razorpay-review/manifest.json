@@ -1,0 +1,54 @@
+{
+  "web/app/login/page.tsx": {
+    "after": "4257619241b18cb287a0706a268c31e8502cd3520978ba07ef768e69519f567d",
+    "before": "d3f98cf63cc296d34649fe35bd750f544323a74c06aca6225c2808f8c95350f0"
+  },
+  "web/app/pricing/page.tsx": {
+    "after": "fe21d516d6f216bbca6b516addaf37cfe232df55de953e6c760d5cdfa659d87b",
+    "before": "1fc91399d5a19e00f40a0f47282d4b2d01049aaa1e708d9ca34b5d6362e0fc5b"
+  },
+  "web/app/privacy/page.tsx": {
+    "after": "6de20567ffce4da4c77672a8aa41daf47a9f546335a43d5906ca5f7d480da7cd",
+    "before": "26fa248370d87b7d9e214c026e19b2b99738fb08555caefb13b32f23aadba19a"
+  },
+  "web/app/refunds/page.tsx": {
+    "after": "b124522063f63b1ef3ca8f95313207a4b99f230da96c999e35965db1e3acfeb2",
+    "before": "83e21bfbcc7b7d6bd528aa9de91c1c2625b9dab3968537593fd9cbf310308795"
+  },
+  "web/app/review/Quote.tsx": {
+    "after": "62c841f286fbea96bc3c190d98bfb6502a3a4829a7e5c9b77a0ae4b1012ece73",
+    "before": null
+  },
+  "web/app/review/files/[kind]/route.ts": {
+    "after": "5e1fd549065d07bbc2b918b0ad71fc151d8d38f64c586019c4c0535a98bcc218",
+    "before": null
+  },
+  "web/app/review/page.tsx": {
+    "after": "d51ff6f131aa581687bd5477ac73627ca249e11a1e962c41b716e44cd8d842ec",
+    "before": null
+  },
+  "web/app/review/review.module.css": {
+    "after": "4f7d70dc0701829c1f989a3d7d6a4a1a99eb18c4b709a2fb97bf4587b9f0f340",
+    "before": null
+  },
+  "web/app/review/session/route.ts": {
+    "after": "7fcb4f0b63825558440539213dec4787fde3e9a7f28d20986593d24701cfb517",
+    "before": null
+  },
+  "web/app/terms/page.tsx": {
+    "after": "07979d1cea423ea5950db103f5f60c16abf52c6f65fac561006e412a47f3fe27",
+    "before": "bae546b7e9e22a034d2b13a5586b737e485e4ba8613192b562b535db743aa6cc"
+  },
+  "web/lib/review-access.ts": {
+    "after": "1967d0d68df862eb8f258faf4e8f6862d7acf96bd971fa4129c67bedf561fd2a",
+    "before": null
+  },
+  "web/reviewer-assets/Cheetsheet-Sample-Invoice.pdf": {
+    "after": "01d5a06d3503e21a1293941fd79a1e0fc40cea1503d23396ae6a5f6f699ed947",
+    "before": null
+  },
+  "web/reviewer-assets/Cheetsheet-Sample-Notes.pdf": {
+    "after": "8b318095e4766ea81bcd56ff6829cca469d8f24754183c10a06066a46976f728",
+    "before": null
+  }
+}
