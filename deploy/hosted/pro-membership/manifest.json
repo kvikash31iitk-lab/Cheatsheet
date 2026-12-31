@@ -1,0 +1,118 @@
+{
+  "api/main.py": {
+    "after": "0d18a924f9e253e05bcf568ebb5bdee0081d79efe95caedfca3c69638563cf57",
+    "before": "82cffcf1470ffe0661542dfe723eadb3b839dc3d0d6e347d1363c8a958a3f3d5"
+  },
+  "api/models.py": {
+    "after": "d157f50312179612ec2b489694c7ced3ded8e955f3ba4928e7229daa5fa8f65d",
+    "before": "69d3a9ce33a7815141f7523aa20b8ad0b567895483421aea1e19cca277a67a5e"
+  },
+  "api/pro.py": {
+    "after": "d507eea6beb691c81570d742b26e768f2832a32fa5b88c5e5a7e5bda79601a30",
+    "before": null
+  },
+  "api/video_plan.py": {
+    "after": "3df203c22d022c219cd00c2c90b1414de8604db88db5b48b7878c2dc5e185095",
+    "before": "987f8248f9c0e1f5a84c774e09101541f65ad4a692beacbbe450c69a9bfcf1dc"
+  },
+  "api/video_queue.py": {
+    "after": "2a235a814094a4a150abe0b56eabefdddd0c15244f24a2913f15c925ef1daded",
+    "before": "dc99edf1855ac98737eb41c14487472926820d50b9d125bff8d0ca10d504cf75"
+  },
+  "web/app/about/page.tsx": {
+    "after": "deaf0531c57ec0181c602061efb66e1baca2e69cfe3186551585b9079024415c",
+    "before": "32f2ffda1efce6d7eb9c03fdf53221f0768ee8cf5b6b2ffd5799279bac6ae0d7"
+  },
+  "web/app/contact/contact-form.tsx": {
+    "after": "8648333b9a1cb20251c0dd91cfc9ea04abcf6251c1cd44c6510b52a9d0c62519",
+    "before": "c9dad7682841d11223a7d2933f015b6d2bf035d62e13fada0fe2956e83878fa5"
+  },
+  "web/app/contact/page.tsx": {
+    "after": "92d5abdec64fb4cea228e79d56f7b06ca05369b39befa8d698b123d393237f01",
+    "before": "8dfb836ee102e19dae946e044c00594824345b142faccdee302adc372ac46dd0"
+  },
+  "web/app/dashboard/page.tsx": {
+    "after": "652f135565d7c620b9f7fb0b1ee5fbc30804441c94b7d67e1f3ceadfc042b5d3",
+    "before": "5a092b958cffb8cae22353633ef2dd22db2201e53308756a64550f9a3fbdde13"
+  },
+  "web/app/generate/page.tsx": {
+    "after": "b5c83645154a7dbc0c417d195b0c6e9ca51b630453236f0c63c566d9dfaae68c",
+    "before": "1284f6cea4b42cda0ad3c17113b88ad93746ed69bd21036e0449ea3f7a41111d"
+  },
+  "web/app/new/page.tsx": {
+    "after": "83c109a02ae087f886d0cd1d73a1df344694883d05e4915149c15a804655129d",
+    "before": "43e58fc5759a0f96e3cb421881de90c513c94b27972ea8615bd3c5c5dbfe5e8a"
+  },
+  "web/app/page.tsx": {
+    "after": "271b80fceca486cffe9e349dedde5a148bafe221c135e875a4e6b36c6333adb1",
+    "before": "b298c2d2413288b33910a0273147883a3a48dc7ae9133b015b176631c418d87f"
+  },
+  "web/app/pricing/page.tsx": {
+    "after": "9e6c7eea9de389612ca532f68b496b65104ad7526c8f395b04bd2a33d1723bdf",
+    "before": "fe21d516d6f216bbca6b516addaf37cfe232df55de953e6c760d5cdfa659d87b"
+  },
+  "web/app/privacy/page.tsx": {
+    "after": "51ec0c35ddeefdf14748af48ece52584f4b6a104b7dc01b045758a9f86635640",
+    "before": "6de20567ffce4da4c77672a8aa41daf47a9f546335a43d5906ca5f7d480da7cd"
+  },
+  "web/app/refunds/page.tsx": {
+    "after": "ff51f05a907fe2e94630f92ece1f08716ed3a4d335d0decccc7b017f682fe26c",
+    "before": "b124522063f63b1ef3ca8f95313207a4b99f230da96c999e35965db1e3acfeb2"
+  },
+  "web/app/review/Quote.tsx": {
+    "after": "22be9da8b9d3b9023ca2284893616321126591ec031f6ad3be2d437fa1f6659b",
+    "before": "62c841f286fbea96bc3c190d98bfb6502a3a4829a7e5c9b77a0ae4b1012ece73"
+  },
+  "web/app/review/page.tsx": {
+    "after": "c480af68f3cebbfd9f0d1f279d45248da5f9033a2629442f4bc5f5d686092a85",
+    "before": "d51ff6f131aa581687bd5477ac73627ca249e11a1e962c41b716e44cd8d842ec"
+  },
+  "web/app/shipping/page.tsx": {
+    "after": "a7eeb08e7c28054ac2719e638cccad2d6d0aa18ddf3e684620b8902be9a6f516",
+    "before": "0a727a6f80d0dbf0e60f8acc18eb6eb8b11da0bfc84ce62f1f803a3a97c34bfa"
+  },
+  "web/app/terms/page.tsx": {
+    "after": "74b80a83933fb009f89241c544766a42ccf2580ff539d6165af9aef940bd9835",
+    "before": "07979d1cea423ea5950db103f5f60c16abf52c6f65fac561006e412a47f3fe27"
+  },
+  "web/app/wallet/page.tsx": {
+    "after": "071f4bcf57dfb162149b1cb69dee86b0b790ec601a5f62659fae41b8800201cd",
+    "before": "c4da306b132aea5f08209a05c1f6adfcffa5d64691a21eafca9bbf98706fb018"
+  },
+  "web/components/app-bar.tsx": {
+    "after": "6eb1d56adaefd8d8480d3424ff76ebf860c45a8b2034a8c315a61cdb9387d055",
+    "before": "4144c3fe46156585dd2627312c246546c1394028161ac5c004a790ec408180c7"
+  },
+  "web/components/pro-pass.module.css": {
+    "after": "3bff6bad01faf2b60450216d64d1da3fae9ba5b27896dc52dd26525dad741ee9",
+    "before": null
+  },
+  "web/components/pro-pass.tsx": {
+    "after": "9ae1ea6f11e4471db7efb75e4889110c79572a84a66eee81b6170d49935a1533",
+    "before": null
+  },
+  "web/components/site-info.tsx": {
+    "after": "b055b8cc2babe9c651e7fda320192b45d59c84d0be99a2374f5f8d7cc09a2d9a",
+    "before": "13b9b8b6a0f576f6e2aaa397edcea77dc5ea28a7b143565cb3b663e741fa246c"
+  },
+  "web/components/video-allowance.tsx": {
+    "after": "1f40f2f4c41dc5e7ce7ec37e352304161735aeb39c165e8b0ef18f25a8fff2c5",
+    "before": "967857c68254b0b4ca228c283ecdd908b16870033598c5d3b847772d25870fc3"
+  },
+  "web/lib/api.ts": {
+    "after": "626689b6fad78ce51d4caadf843922ebb154c397529980abf77f2c6a9cb3fec7",
+    "before": "8516346c47b9212c70b72906e06c02b1641b3c43a761938d645725d4ad27b723"
+  },
+  "web/lib/pro.ts": {
+    "after": "972da2d90a40b9dd15f2feba7c581aa099ed6822ec0e0f0c5328fd58b1725b19",
+    "before": null
+  },
+  "web/lib/site-pricing.ts": {
+    "after": "c01d7f0275cccf9719e39a86fb75e949756a1ac86aaea8f536ea681093d5a7d0",
+    "before": "c55da3845f15b3191ba8663948db179e155da2641aa54c8947991459248b1cb7"
+  },
+  "web/reviewer-assets/Cheetsheet-Sample-Invoice.pdf": {
+    "after": "8924b0c8d85ad76603b0d4bcc2a7d449b2694f15419761121b8b393714f158eb",
+    "before": "01d5a06d3503e21a1293941fd79a1e0fc40cea1503d23396ae6a5f6f699ed947"
+  }
+}
