@@ -18,3 +18,7 @@ before deploying.
 ## Hosted video plan
 
 [Video plan release and tests](video-plan/README.md) apply to the hosted distribution after the Gemini recovery patch. The release adds shared daily limits, a 30-minute video check and individually selectable Gemini and Groq keys for note generation.
+
+## Wallet payments for videos
+
+[Wallet release and tests](video-wallet/README.md) add confirmed spending from existing credit alongside free and personal-key generation on the invited beta. Public release remains on HOLD.
