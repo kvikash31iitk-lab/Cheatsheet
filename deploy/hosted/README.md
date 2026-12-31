@@ -22,3 +22,7 @@ before deploying.
 ## Wallet payments for videos
 
 [Wallet release and tests](video-wallet/README.md) add confirmed spending from existing credit alongside free and personal-key generation on the invited beta. Public release remains on HOLD.
+
+## Merchant information pages
+
+[Hosted pages and verification](merchant-pages/README.md) cover pricing, digital delivery, policies and the private support inbox. Public release and payment collection remain on HOLD.

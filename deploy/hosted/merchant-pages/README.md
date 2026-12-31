@@ -1,0 +1,17 @@
+# Cheetsheet information pages
+
+This update is for the hosted Next.js distribution with the existing video wallet release. Visitors can access [About](https://cheetsheet.tech/about), [Contact](https://cheetsheet.tech/contact), [Pricing](https://cheetsheet.tech/pricing), [Terms](https://cheetsheet.tech/terms), [Privacy](https://cheetsheet.tech/privacy), [Cancellations and refunds](https://cheetsheet.tech/refunds) and [Shipping and delivery](https://cheetsheet.tech/shipping). See [Razorpay’s website review guide](https://razorpay.com/docs/payments/dashboard/account-settings/business-website-details/).
+
+Generation and the wallet stay invitation-only. Payment collection and public release remain on HOLD. The pricing page uses the same server-side endpoint as the homepage. Policy text describes the private beta and should be reviewed before changing payment or delivery terms. Use verified operator details and a monitored support channel. The merchant still needs to complete onboarding and supply any invoice or test access requested by the processor.
+
+## Deployment
+
+1. In a fresh copy of the hosted release, check the before hashes in `manifest.json`. A null before hash means the file must be absent. The SHA-256 of `information.patch` is `3c64bf21c2e0efbab397f95d481f606aca7f7c1bdc6637b7ce7e77ae98c50c6c`.
+2. From the staged release root run `git -c core.autocrlf=false apply --check --whitespace=nowarn /path/to/information.patch`. If successful, repeat without `--check`. Confirm the after hashes and refresh the distribution’s CHECKSUMS. Skip the patch when the after hashes already match.
+3. Run the production build from `web`. To run the local tests, build with `FREE_BETA=1`, `DESKTOP_MODE=0`, `APP_ENV=production` and `INTERNAL_API_BASE=http://127.0.0.1:37639` in a disposable copy. From its parent directory run `python /path/to/check_info.py` with Playwright, Chromium and Node installed. Set `TEST_CHROMIUM` to point at an existing Chromium executable if needed. The suite uses a temporary inbox and mock API. Make a separate production build for deployment.
+4. Provision a persistent private directory outside the web root at `/var/lib/cheetsheet-support` or set `CHEETSHEET_SUPPORT_DIR` to its absolute path. Give the web service user ownership and mode 0700. Preserve the reverse proxy's trusted Host and X-Real-IP settings. Keep the web service behind the proxy. The handler checks the origin and input length, limits repeated requests, and writes one 0600 file per submission. It fails closed if storage is unavailable or the directory reaches 3,000 entries.
+5. Back up the current source, checksums and build. Switch the web service only. Verify all seven pages, the anonymous sign-in redirects, access to the contact form, and the pricing response. Confirm `scripts/phase1_preflight.py` reports PASS and HOLD. To roll back, restore the prior web source, checksums and build. Preserve all support records.
+
+## Handling support requests
+
+The form saves a reference, timestamp, category, reply address and message. There is no automatic forwarding or web-based message listing. Assign a trusted operator to monitor the private inbox. Treat all messages as untrusted. Verify ownership before handling account requests. Keep support records private, review storage regularly and remove resolved personal data when no longer needed. Before collecting top-ups, update the refund policy to cover real payments and processing timelines.
