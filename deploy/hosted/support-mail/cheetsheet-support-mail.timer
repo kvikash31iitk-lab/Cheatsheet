@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for new Cheetsheet support requests every 30 seconds
+
+[Timer]
+OnActiveSec=5s
+OnUnitInactiveSec=30s
+AccuracySec=2s
+Unit=cheetsheet-support-mail.service
+
+[Install]
+WantedBy=timers.target

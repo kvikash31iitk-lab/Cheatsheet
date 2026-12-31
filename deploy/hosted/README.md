@@ -26,3 +26,7 @@ before deploying.
 ## Merchant information pages
 
 [Hosted pages and verification](merchant-pages/README.md) cover pricing, digital delivery, policies and the private support inbox. Public release and payment collection remain on HOLD.
+
+## Support email
+
+[Contact form delivery](support-mail/README.md) adds Hostinger notifications for new support requests, with local receipt storage and retry checks.
