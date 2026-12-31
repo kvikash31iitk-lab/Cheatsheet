@@ -1,0 +1,794 @@
+diff --git a/api/main.py b/api/main.py
+index e50c922..305b799 100644
+--- a/api/main.py
++++ b/api/main.py
+@@ -287,6 +287,7 @@ app.add_middleware(
+ 
+ 
+ _MIGRATIONS: list[tuple[str, str, str]] = [
++    ("video_tasks", "wallet_quote_paise", "INTEGER"),
+     ("video_tasks", "personal_provider", "VARCHAR(12)"),
+     ("video_tasks", "personal_secret", "TEXT"),
+     ("video_tasks", "secret_expires_at", "INTEGER"),
+@@ -1032,6 +1033,7 @@ async def me(
+             "limit": video_plan.FREE_LIMIT,
+             "max_seconds": video_plan.MAX_SECONDS,
+             "providers": video_plan.enabled(),
++            "wallet_enabled": video_plan.wallet_enabled(),
+         } if shared else None,
+         "free_cheatsheets_left": None if unlimited else max(0, free_cheats - cheats_today),
+         "free_books_left": None if unlimited else max(0, free_books - books_today),
+@@ -1043,8 +1045,8 @@ async def me(
+         "referral_code": None if free_beta() else user.referral_code,
+         "bypass_paid": free_beta() or user.bypass_paid or desktop() or os.getenv("VIDEO_BILLING") != "paid",
+         "cost_paise_per_30min": {
+-            "cheatsheet": 0 if free_beta() else int(cfg["cost_paise_per_30min_cheatsheet"]),
+-            "book": 0 if free_beta() else int(cfg["cost_paise_per_30min_book"]),
++            "cheatsheet": 0 if free_beta() and not video_plan.wallet_enabled() else int(cfg["cost_paise_per_30min_cheatsheet"]),
++            "book": 0 if free_beta() and not video_plan.wallet_enabled() else int(cfg["cost_paise_per_30min_book"]),
+         },
+         "min_topup_paise": int(cfg["min_topup_paise"]),
+         "maintenance": {
+@@ -1284,9 +1286,14 @@ async def library(
+     return [_serialize(g) for g in rows]
+ 
+ 
+-class CreateRequest(BaseModel):
++class VideoChoice(BaseModel):
+     personal_provider: Literal["gemini", "groq"] | None = None
+-    personal_consent: bool = False
++    personal_consent: StrictBool = False
++    wallet_quote_paise: int | None = Field(default=None, gt=0, le=2147483647, strict=True)
++    wallet_consent: StrictBool = False
++
++
++class CreateRequest(VideoChoice):
+     url: str = Field(..., min_length=10)
+     kind: Literal["cheatsheet", "cheatsheet_refined", "book", "mcq", "structured_notes"] = "cheatsheet_refined"
+     # Opt-in PDF enhancements. Each string is a short flag; unknown values
+@@ -1302,10 +1309,7 @@ class PreviewRequest(BaseModel):
+     url: str = Field(..., min_length=10)
+ 
+ 
+-class NewEngineRequest(BaseModel):
+-    personal_provider: Literal["gemini", "groq"] | None = None
+-    personal_consent: bool = False
+-
++class NewEngineRequest(VideoChoice):
+     url: str = Field(..., min_length=10)
+ 
+ 
+@@ -1354,6 +1358,14 @@ async def _cost_table(s: AsyncSession) -> dict[str, int]:
+ @app.get("/api/public/pricing")
+ async def pricing(s: AsyncSession = Depends(get_session)):
+     paid = not free_beta() and not desktop() and os.getenv("VIDEO_BILLING") == "paid"
++    if video_plan.active():
++        wallet = video_plan.wallet_enabled()
++        rates = await _cost_table(s) if wallet else {"book": 0, "cheatsheet": 0}
++        return dict(paid=wallet, free_beta=free_beta(), rates=rates,
++                    video_plan=dict(limit=video_plan.FREE_LIMIT, max_seconds=video_plan.MAX_SECONDS,
++                                    wallet_enabled=wallet, providers=video_plan.enabled()),
++                    limits=dict(free_cheatsheets_per_day=video_plan.FREE_LIMIT,
++                                free_books_per_day=video_plan.FREE_LIMIT))
+     rates = {"book": 0, "cheatsheet": 0} if free_beta() else await _cost_table(s)
+     return dict(paid=paid, free_beta=free_beta(), rates=rates, limits=await app_settings.get_many(
+         s, ["free_cheatsheets_per_day", "free_books_per_day"]))
+@@ -1404,7 +1416,11 @@ async def preview(
+ 
+     out = dict(out)
+     table = await _cost_table(s)
+-    if free_beta() or desktop() or os.getenv("VIDEO_BILLING") != "paid" or user.bypass_paid or is_admin_email(user.email):
++    if video_plan.active():
++        # Exact optional wallet quote, never a debit. Unknown lengths cannot be priced.
++        if not video_plan.wallet_enabled() or not out["duration_seconds"]:
++            table = {"book": 0, "cheatsheet": 0}
++    elif free_beta() or desktop() or os.getenv("VIDEO_BILLING") != "paid" or user.bypass_paid or is_admin_email(user.email):
+         table = {"book": 0, "cheatsheet": 0}
+     out["cost_paise"] = {
+         "cheatsheet": _calc_cost_paise_for(out["duration_seconds"], "cheatsheet", table),
+@@ -1476,9 +1492,10 @@ async def create_generation(
+         features=json.dumps(norm_features) if norm_features else None,
+     )
+     from api.video_queue import enqueue
++    video_plan.validate_choice(req, request, idempotency_key)
+     if req.personal_provider and not req.personal_consent:
+         raise HTTPException(400, "Confirm use of your own API key.")
+-    return await enqueue(s, gen, "legacy", idempotency_key, request, req.personal_provider)
++    return await enqueue(s, gen, "legacy", idempotency_key, request, req.personal_provider, req.wallet_quote_paise)
+ 
+ 
+ @app.post("/api/new/generate")
+@@ -1536,9 +1553,10 @@ async def create_new_engine_generation(
+         features=json.dumps(NEW_ENGINE_FEATURES),
+     )
+     from api.video_queue import enqueue
++    video_plan.validate_choice(req, request, idempotency_key)
+     if req.personal_provider and not req.personal_consent:
+         raise HTTPException(400, "Confirm use of your own API key.")
+-    return await enqueue(s, gen, "new", idempotency_key, request, req.personal_provider)
++    return await enqueue(s, gen, "new", idempotency_key, request, req.personal_provider, req.wallet_quote_paise)
+ 
+ 
+ class ArticleGenerateRequest(BaseModel):
+@@ -1592,6 +1610,8 @@ async def get_job(
+     response = _serialize(gen)
+     task = await s.get(VideoTask, job_id)
+     if task:
++        response["billing"] = {"state": task.billing_state, "wallet_quote_paise": task.wallet_quote_paise,
++                               "cost_paise": gen.cost_paise}
+         response["queue"] = dict(phase=gen.status if gen.status != "running" else task.phase,
+                                  attempt_count=task.attempt_count, failure_kind=task.failure_kind,
+                                  next_attempt_at=task.next_attempt_at if gen.status.startswith("waiting") else None,
+@@ -2153,11 +2173,32 @@ def _price_and_charge(job_id: str, kind: str, duration_seconds: float,
+             gen.cost_paise, gen.was_free = 0, False
+             task.billing_state, task.phase = "personal", "authoring"
+             return
+-        if video_plan.active():
+-            video_plan.check_duration(duration_seconds)
+         if task.billing_state != "pending":
+             logger.info(json.dumps(dict(job_id=job_id, event="duplicate_debit_prevented")))
+             return
++        if task.wallet_quote_paise is not None:
++            # Only a server-verified full duration can authorize spending. Neither
++            # the client quote nor the last transcript timestamp sets the price.
++            seconds = video_plan.verified_seconds.get()
++            if not video_plan.wallet_enabled() or task.quota_reserved_at or gen.was_free:
++                raise video_plan.PlanError("Wallet unavailable. No charge was made.")
++            if not seconds or not math.isfinite(seconds) or seconds <= 0:
++                raise video_plan.PlanError("Video length could not be verified. No charge was made.")
++            if seconds <= video_plan.MAX_SECONDS and sum(_daily_used_sync(s, user.id)) < video_plan.FREE_LIMIT:
++                raise video_plan.PlanError("A free slot is available. Use it instead. No charge was made.")
++            price = _calc_cost_paise_for(seconds, gen.kind, _cost_table_sync())
++            if price <= 0 or price != task.wallet_quote_paise:
++                raise video_plan.PlanError("The price changed. Refresh and confirm the new price. No charge was made.")
++            if price > user.wallet_balance_paise:
++                raise video_plan.PlanError("Insufficient wallet balance. No charge was made.")
++            user.wallet_balance_paise -= price
++            s.add(Transaction(user_id=user.id, kind="spend", generation_id=job_id,
++                              amount_paise=-price, status="success"))
++            gen.cost_paise, gen.was_free = price, False
++            task.billing_state, task.phase = "paid", "authoring"
++            return
++        if video_plan.active():
++            video_plan.check_duration(video_plan.verified_seconds.get() or duration_seconds)
+         bucket = int(kind == "book")
+         # A beta request reserved at admission stays free across retries,
+         # day boundaries and even a later change to the billing mode.
+@@ -2169,7 +2210,7 @@ def _price_and_charge(job_id: str, kind: str, duration_seconds: float,
+             # Legacy pending jobs can predate admission-time reservations.
+             if _daily_used_sync(s, user.id)[bucket] >= _free_limits_for_sync(user)[bucket]:
+                 raise ValueError("Daily free beta limit reached")
+-        free = (reserved or free_beta() or desktop() or os.getenv("VIDEO_BILLING") != "paid" or user.bypass_paid
++        free = (reserved or video_plan.active() or free_beta() or desktop() or os.getenv("VIDEO_BILLING") != "paid" or user.bypass_paid
+                 or is_admin_email(user.email)
+                 or _daily_used_sync(s, user.id)[bucket] < _free_limits_for_sync(user)[bucket])
+         if not free and (not math.isfinite(duration_seconds) or duration_seconds <= 0):
+diff --git a/api/models.py b/api/models.py
+index eb6e78b..d824109 100644
+--- a/api/models.py
++++ b/api/models.py
+@@ -492,4 +492,6 @@ class VideoTask(Base):
+     personal_provider: Mapped[Optional[str]] = mapped_column(String(12))
+     personal_secret: Mapped[Optional[str]] = mapped_column(Text)
+     secret_expires_at: Mapped[Optional[int]] = mapped_column(Integer)
++    # Null means no explicit consent to a wallet debit for this video.
++    wallet_quote_paise: Mapped[Optional[int]] = mapped_column(Integer)
+     billing_state: Mapped[str] = mapped_column(String(12), default="pending")
+diff --git a/api/video_plan.py b/api/video_plan.py
+index 1230f96..ff86907 100644
+--- a/api/video_plan.py
++++ b/api/video_plan.py
+@@ -1,5 +1,6 @@
+ """Admission and one-job authoring credentials for the hosted beta."""
+ import json
++from contextvars import ContextVar
+ import math
+ import os
+ import re
+@@ -8,7 +9,7 @@ from pathlib import Path
+ from cryptography.fernet import Fernet, InvalidToken
+ from fastapi import HTTPException, Request
+ 
+-from api.deps import free_beta
++from api.deps import desktop
+ from bot.personal import PersonalAuthor, PlanError, current
+ 
+ FREE_LIMIT = 3
+@@ -17,8 +18,30 @@ TTL = 6 * 3600
+ PROVIDERS = ("gemini", "groq")
+ 
+ 
++# The worker verifies the full source length, even when captions stop early.
++verified_seconds = ContextVar("verified_video_seconds", default=None)
++
++
+ def active():
+-    return free_beta() and os.getenv("VIDEO_FREE_PLAN") == "1"
++    # Access control remains separate in api.deps and the web middleware.
++    return os.getenv("VIDEO_FREE_PLAN") == "1" and not desktop()
++
++
++def wallet_enabled():
++    # Opt in to spending existing credit without enabling public signups or top-ups.
++    return active() and os.getenv("VIDEO_WALLET") == "1"
++
++
++def validate_choice(req, request, key):
++    amount = req.wallet_quote_paise
++    if amount is None and not req.wallet_consent:
++        return
++    if not wallet_enabled():
++        raise HTTPException(403, "Wallet generation is unavailable.")
++    if req.personal_provider or req.personal_consent or request.headers.getlist("x-video-key"):
++        raise HTTPException(400, "Choose either a personal key or wallet, not both.")
++    if not key or not key.strip() or not req.wallet_consent or amount is None:
++        raise HTTPException(400, "Confirm the exact wallet price before submitting.")
+ 
+ 
+ def _box():
+@@ -44,7 +67,7 @@ def check_duration(seconds):
+     if not math.isfinite(seconds) or seconds <= 0:
+         raise PlanError("We could not verify this video’s length. Retry or use your own API key.")
+     if seconds > MAX_SECONDS:
+-        raise PlanError("Videos over 30 minutes need a personal API key. Start again with your key.")
++        raise PlanError("Videos over 30 minutes need your own API key or a confirmed wallet payment.")
+ 
+ 
+ def preview_video(url):
+diff --git a/api/video_queue.py b/api/video_queue.py
+index 964187b..e2a402e 100644
+--- a/api/video_queue.py
++++ b/api/video_queue.py
+@@ -25,32 +25,41 @@ log = logging.getLogger("video.queue")
+ async def admit_generation(s, gen, task=None):
+     """Persist an individual video, document or article with one shared beta quota."""
+     beta = free_beta()
++    shared = video_plan.active()
+     try:
+-        if beta:
++        if beta or shared:
+             # Serialize all submissions on the account before inserting the
+             # foreign key. SQLite needs a write to take the lock too.
+             await s.execute(update(User).where(User.id == gen.user_id).values(
+                 wallet_balance_paise=User.wallet_balance_paise).execution_options(synchronize_session=False))
+             user = await s.get(User, gen.user_id, populate_existing=True)
+-            if not beta_member(user):
++            if not user or user.is_banned or (beta and not beta_member(user)):
+                 raise HTTPException(403, "A verified beta invitation is required")
+             gen.was_free = False  # Exclude this row until its slot is granted.
+         s.add(gen)
+         if task is not None:
+             await s.flush()
+             s.add(task)
+-        if beta:
++        if beta or shared:
+             from api.main import _daily_used, _free_limits_for
+             # Resolve existing idempotency keys first, even at the daily limit.
+             # Keep source retrieval pending until the worker receives metadata.
+             await s.flush()
+             bucket = int(gen.kind == "book")
++            if task is not None and task.wallet_quote_paise is not None:
++                if not video_plan.wallet_enabled() or task.personal_provider:
++                    raise HTTPException(403, "Wallet generation is unavailable.")
++                if user.wallet_balance_paise < task.wallet_quote_paise:
++                    raise HTTPException(402, "Insufficient wallet balance. Use a personal key or check your wallet.")
++                # Never reserve a free slot for an explicitly funded job.
++                await s.commit()
++                return
+             if task is not None and task.personal_provider:
+                 await s.commit()
+                 return
+             if video_plan.active():
+                 if sum(await _daily_used(s, user.id)) >= video_plan.FREE_LIMIT:
+-                    raise HTTPException(429, "Three free generations used. Resets at midnight IST.")
++                    raise HTTPException(429, "Three free generations used. Refresh to choose your own key or wallet, or wait until midnight IST.")
+             elif not beta_unlimited(user.email):
+                 used = await _daily_used(s, user.id)
+                 limits = await _free_limits_for(s, user)
+@@ -65,11 +74,12 @@ async def admit_generation(s, gen, task=None):
+         raise
+ 
+ 
+-async def enqueue(s, gen, engine, key, request=None, personal_provider=None):
++async def enqueue(s, gen, engine, key, request=None, personal_provider=None, wallet_quote_paise=None):
+     if key and len(key) > 128:
+         raise HTTPException(400, "Idempotency-Key too long")
+     digest = hashlib.sha256(json.dumps([gen.user_id, key or gen.id]).encode()).hexdigest()
+-    task = VideoTask(job_id=gen.id, engine=engine, idempotency_key=digest)
++    task = VideoTask(job_id=gen.id, engine=engine, idempotency_key=digest,
++                     wallet_quote_paise=wallet_quote_paise)
+     if request is not None:
+         video_plan.attach(request, gen, task, personal_provider)
+     provider = task.personal_provider
+@@ -82,7 +92,7 @@ async def enqueue(s, gen, engine, key, request=None, personal_provider=None):
+         if not prior:
+             raise
+         original = await s.get(Generation, prior.job_id)
+-        if prior.personal_provider != provider or prior.engine != engine or any(getattr(original, k) != getattr(gen, k)
++        if prior.wallet_quote_paise != wallet_quote_paise or prior.personal_provider != provider or prior.engine != engine or any(getattr(original, k) != getattr(gen, k)
+                                          for k in ("user_id", "url", "kind", "features")):
+             raise HTTPException(409, "Idempotency key already used") from None
+         return {"id": prior.job_id}
+@@ -196,6 +206,7 @@ async def execute(job_id, owner, engine):
+ 
+     beat = asyncio.create_task(heartbeat())
+     token = video_plan.current.set(None)
++    duration_token = video_plan.verified_seconds.set(None)
+     try:
+         with SyncSessionLocal() as s:
+             gen = s.get(Generation, job_id)
+@@ -205,14 +216,23 @@ async def execute(job_id, owner, engine):
+             author = video_plan.unlock(task, gen)
+             video_plan.current.set(author)
+             url = gen.url
+-        if video_plan.active() and not author:
+-            await asyncio.to_thread(video_plan.verify_video, url)
++            wallet = task.wallet_quote_paise is not None
++            already_paid = task.billing_state == "paid"
++        if wallet and not already_paid:
++            if author or not video_plan.wallet_enabled():
++                raise video_plan.PlanError("Wallet generation is unavailable. No charge was made.")
++            seconds = await asyncio.to_thread(video_plan.reported_seconds, url)
++            video_plan.verified_seconds.set(seconds)
++        elif video_plan.active() and not author and not wallet:
++            seconds = await asyncio.to_thread(video_plan.verify_video, url)
++            video_plan.verified_seconds.set(seconds)
+         await (_run_new_engine_job if engine == "new" else _run_job)(job_id)
+     except Exception as exc:
+         finish(job_id, owner, exc)
+     else:
+         finish(job_id, owner)
+     finally:
++        video_plan.verified_seconds.reset(duration_token)
+         video_plan.current.reset(token)
+         beat.cancel()
+ 
+diff --git a/web/app/dashboard/page.tsx b/web/app/dashboard/page.tsx
+index cf02a1b..fe5db8a 100644
+--- a/web/app/dashboard/page.tsx
++++ b/web/app/dashboard/page.tsx
+@@ -126,9 +126,9 @@ export default function DashboardPage() {
+           }}
+         >
+           <StatCard
+-            label={me?.free_beta ? 'PLAN' : 'WALLET'}
+-            value={me?.free_beta ? 'Free beta' : me ? `₹${(me.wallet_balance_paise / 100).toFixed(2)}` : "…"}
+-            hint={me?.free_beta ? 'Payments are off' : !me ? '' : me.wallet_balance_paise > 0 ? 'No daily cap' : 'Top up at /wallet'}
++            label={me?.free_beta && !me.video_plan?.wallet_enabled ? 'PLAN' : 'WALLET'}
++            value={me?.free_beta && !me.video_plan?.wallet_enabled ? 'Free beta' : me ? `₹${(me.wallet_balance_paise / 100).toFixed(2)}` : "…"}
++            hint={me?.video_plan?.wallet_enabled ? 'Available credit' : me?.free_beta ? 'Payments are off' : !me ? '' : me.wallet_balance_paise > 0 ? 'No daily cap' : 'Top up at /wallet'}
+             accent={(me?.wallet_balance_paise ?? 0) > 0 ? 'var(--c-mint)' : undefined}
+           />
+           <StatCard
+@@ -242,7 +242,8 @@ function FreeQuotaCard({ me }: { me: Me | null }) {
+   if (me.video_plan) return <div style={{ padding: 20, borderRadius: 14, background: 'var(--c-accent-2)' }}>
+     <b>{me.video_plan.remaining} of {me.video_plan.limit} generations available today</b>
+     <p>Free videos can be up to 30 minutes. Your allowance resets at midnight IST.</p>
+-    {me.video_plan.providers.length > 0 && <a href="/generate">Generate longer videos with your own key →</a>}
++    {me.video_plan.wallet_enabled && <p><a href="/wallet">Wallet balance ₹{(me.wallet_balance_paise / 100).toFixed(2)}</a></p>}
++    <a href="/generate">For longer videos or extra generations, choose your own key{me.video_plan.wallet_enabled ? ' or wallet' : ''} →</a>
+   </div>;
+   const cheatLeft = me.free_cheatsheets_left ?? 0;
+   const bookLeft = me?.free_books_left ?? 0;
+diff --git a/web/app/generate/[jobId]/page.tsx b/web/app/generate/[jobId]/page.tsx
+index baa2bc3..78e7c0d 100644
+--- a/web/app/generate/[jobId]/page.tsx
++++ b/web/app/generate/[jobId]/page.tsx
+@@ -1,5 +1,7 @@
+ 'use client';
+ 
++import { VideoReceipt } from '@/components/video-allowance';
++
+ import { useEffect, useState } from 'react';
+ import { useParams } from 'next/navigation';
+ import Link from 'next/link';
+@@ -48,6 +50,7 @@ export default function JobPage() {
+     <main style={{ minHeight: '100vh', paddingBottom: 80 }}>
+       <AppBar />
+       <div style={{ maxWidth: 860, margin: '40px auto', padding: '0 24px' }}>
++        <VideoReceipt job={job} />
+         {job.queue?.next_attempt_at && (
+           <p role="status">Attempt {job.queue.attempt_count} · Retry at {new Date(job.queue.next_attempt_at * 1000).toLocaleTimeString()}{' '}
+             <button onClick={() => resumeJob(job.id).catch(e => setError(friendlyGenerationError(e)))}>Retry now</button>
+diff --git a/web/app/generate/page.tsx b/web/app/generate/page.tsx
+index 25d4f3c..9ab99df 100644
+--- a/web/app/generate/page.tsx
++++ b/web/app/generate/page.tsx
+@@ -1,6 +1,6 @@
+ 'use client';
+ 
+-import { useVideoAccess } from '@/components/video-allowance';
++import { useVideoAccess, rupees } from '@/components/video-allowance';
+ import { useState, useEffect, Suspense } from 'react';
+ import { useRouter, useSearchParams } from 'next/navigation';
+ import { AppBar } from '@/components/app-bar';
+@@ -83,7 +83,7 @@ function GenerateForm() {
+   const [previewLoading, setPreviewLoading] = useState(false);
+   const [previewError, setPreviewError] = useState<string | null>(null);
+   const [me, setMe] = useState<Me | null>(null);
+-  const access = useVideoAccess(me, url, preview?.duration_seconds);
++  const access = useVideoAccess(me, url, preview?.duration_seconds, preview?.cost_paise?.[kind === 'book' ? 'book' : 'cheatsheet'], kind);
+   const allowPlaylists = me !== null && !me.free_beta;
+   const mode = allowPlaylists ? selectedMode : 'single';
+   const [features, setFeatures] = useState<Set<FeatureFlag>>(new Set());
+@@ -212,7 +212,7 @@ function GenerateForm() {
+         setSubmitting(false);
+         setPlaylistStatus({ status: 'running', progress: 'Extracting playlist info...' });
+       } else {
+-        const { id } = await createJob(url, kind, Array.from(features), access.key);
++        const { id } = await createJob(url, kind, Array.from(features), access.key, access.wallet);
+         access.clear();
+         router.push(`/generate/${id}`);
+       }
+@@ -1048,7 +1048,7 @@ function GenerateForm() {
+             })()}
+             onClick={submit}
+           >
+-            {submitting ? 'Starting…' : mode === 'playlist' ? 'Extract Playlist' : 'Generate now'}
++            {submitting ? 'Starting…' : mode === 'playlist' ? 'Extract Playlist' : access.wallet ? 'Pay ' + rupees(access.wallet.paise) + ' and generate' : 'Generate now'}
+           </Btn>
+ 
+         </div>
+diff --git a/web/app/new/page.tsx b/web/app/new/page.tsx
+index d2a2f9c..a1db09a 100644
+--- a/web/app/new/page.tsx
++++ b/web/app/new/page.tsx
+@@ -2,7 +2,7 @@
+ 
+ import { FormEvent, Suspense, useEffect, useState } from 'react';
+ import { useRouter, useSearchParams } from 'next/navigation';
+-import { useVideoAccess } from '@/components/video-allowance';
++import { useVideoAccess, rupees, VideoReceipt } from '@/components/video-allowance';
+ import { AppBar } from '@/components/app-bar';
+ import { Ic } from '@/components/icons';
+ import { Btn, Card, Tag } from '@/components/ui';
+@@ -51,16 +51,18 @@ function NewEngineFlow() {
+   const [url, setUrl] = useState(queryUrl);
+   const [me, setMe] = useState<Me | null>(null);
+   const [seconds, setSeconds] = useState<number>();
+-  const access = useVideoAccess(me, url, seconds);
++  const [quote, setQuote] = useState<number>();
++  const access = useVideoAccess(me, url, seconds, quote);
+   useEffect(() => {
+     if (!jobId) getMe().then(setMe).catch(() => setMe(null));
+   }, [jobId]);
+   useEffect(() => {
+     setSeconds(undefined);
++    setQuote(undefined);
+     if (!me?.video_plan || !YT_RE.test(url.trim()) || jobId) return;
+     let live = true;
+     const timer = setTimeout(() => {
+-      getPreview(url.trim()).then(p => { if (live) setSeconds(p.duration_seconds); }).catch(() => { if (live) setSeconds(0); });
++      getPreview(url.trim()).then(p => { if (live) { setSeconds(p.duration_seconds); setQuote(p.cost_paise?.cheatsheet); } }).catch(() => { if (live) setSeconds(0); });
+     }, 400);
+     return () => { live = false; clearTimeout(timer); };
+   }, [url, me, jobId]);
+@@ -126,7 +128,7 @@ function NewEngineFlow() {
+     setSubmitting(true);
+     setError(null);
+     try {
+-      const { id } = await createNewEngineJob(url.trim(), access.key);
++      const { id } = await createNewEngineJob(url.trim(), access.key, access.wallet);
+       access.clear();
+       router.replace(`/new?job=${encodeURIComponent(id)}`);
+     } catch (e: unknown) {
+@@ -182,6 +184,7 @@ function NewEngineFlow() {
+             </Tag>
+           </div>
+ 
++          {job && <VideoReceipt job={job} />}
+           {!jobId && (
+             <form onSubmit={submit} className="new-form">
+               <label htmlFor="new-youtube-url">YouTube URL</label>
+@@ -210,7 +213,7 @@ function NewEngineFlow() {
+                 disabled={!valid || submitting || checkingLength || access.blocked}
+                 icon={<Ic.sparkle size={15} />}
+               >
+-                {submitting ? 'Starting engine…' : checkingLength ? 'Checking video length…' : 'Generate professional PDF'}
++                {submitting ? 'Starting engine…' : checkingLength ? 'Checking video length…' : access.wallet ? 'Pay ' + rupees(access.wallet.paise) + ' and generate' : 'Generate professional PDF'}
+               </Btn>
+               <div className="form-foot">Usually 1–5 minutes. You can safely leave this page and return.</div>
+             </form>
+diff --git a/web/app/page.tsx b/web/app/page.tsx
+index af72a50..1cfe334 100644
+--- a/web/app/page.tsx
++++ b/web/app/page.tsx
+@@ -582,7 +582,12 @@ async function Pricing() {
+       <Tag tone="mint">Single-video generation</Tag>
+       <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: 44, fontWeight: 400 }}>Pricing</h2>
+       {!config ? <p>Pricing unavailable. Check your account before generating.</p> :
+-        config.free_beta ? <p>Free by invitation. Sign in to check your account’s generation limits.</p> :
++        config.video_plan ? <>
++          {config.free_beta && <strong>Private beta · By invitation only</strong>}
++          <p>{config.video_plan.limit} free generations per day across all formats. Videos up to {config.video_plan.max_seconds / 60} minutes. Resets at midnight IST.</p>
++          <p>For longer videos or extra generations, use your own Gemini or Groq key{config.video_plan.wallet_enabled ? ' or pay from your wallet' : ''}.</p>
++          {config.video_plan.wallet_enabled && <p>Each started 30 minutes costs ₹{(config.rates.cheatsheet / 100).toFixed(2)} for notes or ₹{(config.rates.book / 100).toFixed(2)} for books. Confirm the total first.{config.free_beta ? ' Existing credit only during beta.' : ''}</p>}
++        </> : config.free_beta ? <p>Free by invitation. Sign in to check your account’s generation limits.</p> :
+         config.paid ? <>
+           <p>Daily allowance of {config.limits.free_cheatsheets_per_day} cheatsheets and {config.limits.free_books_per_day} book notes.</p>
+           <p>After that, each started 30 minutes costs ₹{(config.rates.cheatsheet / 100).toFixed(2)} for a cheatsheet or ₹{(config.rates.book / 100).toFixed(2)} for book notes.</p>
+@@ -606,7 +611,7 @@ const FAQ = () => {
+     {
+       q: 'What happens if a generation fails?',
+       a: process.env.FREE_BETA === '1'
+-        ? 'Single videos retry automatically after a temporary failure. Failed and cancelled jobs release their daily slot. Payments are off during the beta.'
++        ? 'Single videos retry automatically after a temporary failure. Failed or cancelled jobs release their free slot or refund any wallet charge. Personal keys do not use either balance.'
+         : 'Single-video jobs retry temporary source or provider failures automatically. A permanent failure after a debit triggers a wallet refund.',
+     },
+     {
+diff --git a/web/app/wallet/page.tsx b/web/app/wallet/page.tsx
+index af991a9..d783582 100644
+--- a/web/app/wallet/page.tsx
++++ b/web/app/wallet/page.tsx
+@@ -101,8 +101,9 @@ export default function WalletPage() {
+     try {
+       const m = await getMe();
+       setMe(m);
+-      if (m.free_beta) return;
++      if (m.free_beta && !m.video_plan?.wallet_enabled) return;
+       setTxs(await getTransactions());
++      if (m.free_beta) return;
+       // Best-effort: read Telegram link status. 503 = bot username not set
+       // on the server (yet) — silently treat as unsupported.
+       try {
+@@ -171,6 +172,34 @@ export default function WalletPage() {
+     }
+   }
+ 
++  if (me?.free_beta && me.video_plan?.wallet_enabled) {
++    const plan = me.video_plan;
++    const rates = me.cost_paise_per_30min;
++    return (
++      <main>
++        <AppBar />
++        <section style={{ maxWidth: 720, margin: '48px auto', padding: '0 24px', lineHeight: 1.6 }}>
++          <Tag tone="mint">Private beta</Tag>
++          <h1 style={{ fontFamily: 'var(--font-serif)', fontWeight: 400 }}>Your wallet</h1>
++          <div style={{ padding: '20px 24px', background: 'var(--c-surface-2)', borderRadius: 14, marginBottom: 24 }}>
++            <div>Available balance</div>
++            <strong style={{ fontSize: 36 }}>₹{(me.wallet_balance_paise / 100).toFixed(2)}</strong>
++            <p>{plan.remaining} of {plan.limit} free generations left today for videos up to {plan.max_seconds / 60} minutes. Resets at midnight IST.</p>
++            <a href="/generate">Generate notes →</a>
++          </div>
++          <h2>Using your balance</h2>
++          <p>For longer videos or after your daily limit, choose your own Gemini or Groq key, or pay from your wallet. Each started 30 minutes costs ₹{(rates.cheatsheet / 100).toFixed(2)} for notes or ₹{(rates.book / 100).toFixed(2)} for books.</p>
++          <p>Confirm the full price before generating. A failed or cancelled generation returns the debit to your wallet. Personal keys never use wallet credit.</p>
++          <p>Existing credit is available during the beta. Online top-ups are not enabled.</p>
++          <h2>Recent transactions</h2>
++          {error ? <p role="alert">{error}</p> : txs === null ? <p>Loading transactions…</p>
++            : !txs.length ? <p>No transactions yet.</p>
++            : txs.map((tx, i) => <TxRow key={tx.id} tx={tx} last={i === txs.length - 1} />)}
++        </section>
++      </main>
++    );
++  }
++
+   if (!me || me.free_beta) {
+     return (
+       <main>
+diff --git a/web/components/app-bar.tsx b/web/components/app-bar.tsx
+index f66ed6c..08ac9e9 100644
+--- a/web/components/app-bar.tsx
++++ b/web/components/app-bar.tsx
+@@ -149,7 +149,7 @@ export function AppBar() {
+                 Library
+               </Link>
+               <Link href="/wallet" style={{ color: 'inherit', textDecoration: 'none' }}>
+-                {me?.free_beta ? 'Free beta' : 'Wallet'}
++                {me?.free_beta && !me.video_plan?.wallet_enabled ? 'Free beta' : 'Wallet'}
+               </Link>
+               {me?.is_admin && (
+                 <Link
+diff --git a/web/components/video-allowance.tsx b/web/components/video-allowance.tsx
+index 050e6e1..659c586 100644
+--- a/web/components/video-allowance.tsx
++++ b/web/components/video-allowance.tsx
+@@ -1,62 +1,103 @@
+ 'use client';
+ 
+ import { useEffect, useState } from 'react';
+-import type { Me, PersonalKey } from '@/lib/api';
++import type { Job, Me, PersonalKey, JobKind, WalletConfirmation } from '@/lib/api';
+ 
+-type Plan = NonNullable<Me['video_plan']>;
+ const providers = {
+   gemini: { name: 'Gemini Flash Lite', url: 'https://aistudio.google.com/apikey' },
+   groq: { name: 'Groq GPT-OSS 120B', url: 'https://console.groq.com/keys' },
+ };
+ 
+-export function useVideoAccess(me: Me | null, url: string, seconds?: number) {
+-  const [key, setKey] = useState<PersonalKey>();
+-  const plan = me?.video_plan;
+-  useEffect(() => { setKey(undefined); }, [url]);
+-  const unknown = !!plan && seconds === 0;
+-  const long = !!plan && !!seconds && seconds > plan.max_seconds;
+-  const needed = !!plan && (unknown || long || plan.remaining === 0);
+-  const blocked = key ? !plan?.providers.includes(key.provider) || !key.value.trim() || !key.consent : needed;
+-  return {
+-    key, blocked, clear: () => setKey(undefined),
+-    panel: plan ? <Allowance plan={plan} unknown={unknown} long={long} selected={key} change={setKey} /> : null,
+-  };
++export function rupees(paise: number) {
++  return '₹' + (paise / 100).toFixed(2);
++}
++
++export function VideoReceipt({ job }: { job: Job }) {
++  const billing = job.billing;
++  if (!billing?.wallet_quote_paise) return null;
++  const amount = rupees(billing.wallet_quote_paise);
++  const text = billing.state === 'refunded' ? amount + ' returned to your wallet.'
++    : billing.state === 'paid' ? amount + ' paid from your wallet.'
++    : job.status.state === 'error' ? 'Your wallet was not charged.'
++    : amount + ' approved. Your wallet will be charged after source verification.';
++  return <p role="status" style={{ margin: '14px 20px', fontSize: 14 }}>{text} <a href="/wallet">View wallet</a></p>;
+ }
+ 
+-function Allowance({ plan, unknown, long, selected, change }: {
+-  plan: Plan; unknown: boolean; long: boolean; selected?: PersonalKey; change: (k?: PersonalKey) => void;
+-}) {
+-  const required = unknown || long || !plan.remaining;
++type Choice = { provider: 'wallet'; confirmation?: WalletConfirmation } | PersonalKey;
++
++export function useVideoAccess(me: Me | null, url: string, seconds?: number, quote?: number, kind: JobKind = 'cheatsheet') {
++  const plan = me?.video_plan;
++  const [selection, setSelection] = useState<{ scope: string; choice: Choice }>();
++  // A change to the video, format, allowance or price invalidates prior consent.
++  const scope = JSON.stringify([me?.id, url, kind, seconds, quote, plan?.remaining]);
++  const selected = selection?.scope === scope ? selection.choice : undefined;
++  function change(choice?: Choice) { setSelection(choice && { scope, choice }); }
++  useEffect(() => { setSelection(undefined); }, [scope]);
++
++  if (!plan || !me) return { key: undefined, wallet: undefined, panel: null, blocked: !me, clear: () => change() };
++  const key = selected?.provider === 'wallet' ? undefined : selected;
++  const unknown = seconds === 0;
++  const long = seconds !== undefined && seconds > plan.max_seconds;
++  const required = unknown || long || plan.remaining === 0;
++  const canQuote = plan.wallet_enabled && required && !!seconds && seconds > 0 && !!quote && quote > 0;
++  const paying = selected?.provider === 'wallet' && canQuote;
++  const wallet = selected?.provider === 'wallet' && canQuote ? selected.confirmation : undefined;
++  const balance = me.wallet_balance_paise;
++  const price = quote ?? 0;
++  const insufficient = balance < price;
++  const blocked = seconds === undefined || (key
++    ? !plan.providers.includes(key.provider) || !key.value.trim() || !key.consent
++    : required && (!wallet || wallet.paise !== price || insufficient));
+   const options = plan.providers;
+-  return (
++  const panel = (
+     <fieldset style={{ margin: '18px 0', padding: '16px 18px', border: '1px solid var(--c-line, #e1d7cb)', borderRadius: 12, minWidth: 0, fontSize: 14, lineHeight: 1.5 }}>
+-      <legend style={{ padding: '0 6px', fontWeight: 600 }}>Generation allowance</legend>
++      <legend style={{ padding: '0 6px', fontWeight: 600 }}>Generation options</legend>
+       <div role="status">
+         <b>{plan.remaining} of {plan.limit} free generations left today</b>
+         <div>Videos up to {plan.max_seconds / 60} minutes. Resets at midnight IST.</div>
+-        {required && <p>{unknown ? 'We could not verify the length. Retry the link or use your own key.' : long ? 'This video exceeds the free length limit.' : 'Today’s free allowance is used up.'} {options.length ? 'Choose your own API key to continue.' : 'Personal keys are currently unavailable.'}</p>}
++        {unknown ? <p>We couldn't verify the length. Retry the link or use your own key. Wallet payment needs a verified price.</p>
++          : long ? <p>This video is longer than 30 minutes. Your free slots will stay available.</p>
++          : !plan.remaining ? <p>Today’s free allowance is used up.</p> : null}
+       </div>
+-      {!!options.length && <>
+-        <label style={{ display: 'block', margin: '12px 0' }}>Use for this video
+-          <select value={selected?.provider ?? ''} style={{ display: 'block', padding: 9, width: '100%', marginTop: 4, borderRadius: 6 }}
+-            onChange={e => change(e.target.value ? { provider: e.target.value as PersonalKey['provider'], value: '', consent: false } : undefined)}>
+-            <option value="">{required ? 'Select a provider' : 'Free generation'}</option>
+-            {options.map(p => <option key={p} value={p}>My {providers[p].name} key</option>)}
+-          </select>
+-        </label>
+-        {selected && <>
+-          <label>Personal API key
+-            <input type="password" autoComplete="off" spellCheck={false} maxLength={256}
+-              style={{ display: 'block', width: '100%', boxSizing: 'border-box', padding: 10, margin: '4px 0', borderRadius: 6, border: '1px solid #ccc' }}
+-              value={selected.value} onChange={e => change({ ...selected, value: e.target.value, consent: false })} />
+-          </label>
+-          <a href={providers[selected.provider].url} target="_blank" rel="noreferrer">Get a key from {providers[selected.provider].name} ↗</a>
+-          <p>Cheetsheet sends your transcript to this provider. Your key is encrypted on the server for this job and its retries, removed on completion or cancellation, and expires after 6 hours. Your free allowance stays the same.</p>
+-          {selected.provider === 'gemini' && <p>Use Gemini only for eligible professional or business work. Google requires a paid project in the EEA, UK and Switzerland. Unpaid requests can be used to improve Google products. Keep sensitive and personal data out of the transcript. <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">Gemini terms ↗</a></p>}
+-          <label><input type="checkbox" checked={selected.consent} onChange={e => change({ ...selected, consent: e.target.checked })} /> I’m 18 or older, authorized to use this key and content, and accept my provider’s limits and possible charges.</label>
++      {(!!options.length || canQuote) && <label style={{ display: 'block', margin: '12px 0' }}>Use for this video
++        <select value={selected?.provider ?? ''} style={{ display: 'block', padding: 10, width: '100%', marginTop: 4, borderRadius: 7, background: 'var(--c-surface, white)', color: 'inherit', border: '1px solid var(--c-line, #ccc)' }}
++          onChange={e => {
++            const value = e.target.value;
++            change(value === 'wallet' ? { provider: 'wallet' } : value ? { provider: value as PersonalKey['provider'], value: '', consent: false } : undefined);
++          }}>
++          <option value="">{required ? 'Choose how to generate' : 'Free generation'}</option>
++          {options.map(p => <option key={p} value={p}>My {providers[p].name} key</option>)}
++          {canQuote && <option value="wallet">Wallet · {rupees(price)}</option>}
++        </select>
++      </label>}
++      {canQuote && <div style={{ background: 'var(--c-surface-2, #f8f6ef)', borderRadius: 8, padding: 12, marginBottom: 10 }}>
++        <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
++          <a href="/wallet" target="_blank" rel="noreferrer">Wallet balance {rupees(balance)} ↗</a>
++          <strong>Video total {rupees(price)}</strong>
++        </div>
++        {paying && <>
++          <p>{rupees(me.cost_paise_per_30min[kind === 'book' ? 'book' : 'cheatsheet'])} per started 30 minutes for the entire video. Failed or cancelled jobs return the charge to your wallet.</p>
++          {insufficient ? <p role="alert">You need {rupees(price - balance)} more. {me.free_beta ? 'Top-ups are off during the beta. Choose your own key.' : 'Top up and refresh, or use your own key.'}</p>
++            : <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
++              <input type="checkbox" checked={!!wallet} onChange={e => change({ provider: 'wallet',
++                confirmation: e.target.checked ? { paise: price, requestId: crypto.randomUUID() } : undefined })} />
++              <span>I agree to pay {rupees(price)} from my wallet for this video. Balance afterwards: {rupees(balance - price)}.</span>
++            </label>}
+         </>}
++      </div>}
++      {required && !canQuote && !options.length && <p>No payment method is available for this video. Try again later.</p>}
++      {key && <>
++        <label>Personal API key
++          <input type="password" autoComplete="off" spellCheck={false} maxLength={256}
++            style={{ display: 'block', width: '100%', boxSizing: 'border-box', padding: 10, margin: '4px 0', borderRadius: 6, border: '1px solid #ccc' }}
++            value={key.value} onChange={e => change({ ...key, value: e.target.value, consent: false })} />
++        </label>
++        <a href={providers[key.provider].url} target="_blank" rel="noreferrer">Get a key from {providers[key.provider].name} ↗</a>
++        <p>Cheetsheet sends your transcript to this provider. Your key is encrypted for this job and its retries, cleared when the job ends and expires after 6 hours. Your free allowance and wallet stay unchanged.</p>
++          {key.provider === 'gemini' && <p>Use Gemini only for eligible professional or business work. Google requires a paid project in the EEA, UK and Switzerland. Unpaid requests can be used to improve Google products. Keep sensitive and personal data out of the transcript. <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">Gemini terms ↗</a></p>}
++          <label><input type="checkbox" checked={key.consent} onChange={e => change({ ...key, consent: e.target.checked })} /> I’m 18 or older, authorized to use this key and content, and accept my provider’s limits and possible charges.</label>
+       </>}
+     </fieldset>
+   );
++  return { key, wallet, blocked, clear: () => change(), panel };
+ }
+-
+diff --git a/web/lib/api.ts b/web/lib/api.ts
+index 2a5b7bd..c4c70a2 100644
+--- a/web/lib/api.ts
++++ b/web/lib/api.ts
+@@ -33,6 +33,7 @@ export type Job = {
+   features?: FeatureFlag[];
+   created_at: string;
+   status: JobStatus;
++  billing?: { state: string; cost_paise: number; wallet_quote_paise: number | null };
+   queue?: { phase: string; attempt_count: number; next_attempt_at: number | null; action_required: boolean };
+   meta?: JobMeta;
+ };
+@@ -206,8 +207,11 @@ export async function resumeJob(id: string) {
+ 
+ export type PersonalKey = { provider: 'gemini' | 'groq'; value: string; consent: boolean };
+ 
+-function videoHeaders(key?: PersonalKey) {
+-  const headers = new Headers({ 'content-type': 'application/json', 'Idempotency-Key': crypto.randomUUID() });
++export type WalletConfirmation = { paise: number; requestId: string };
++
++function videoHeaders(key?: PersonalKey, wallet?: WalletConfirmation) {
++  if (key && wallet) throw new Error('Select one payment method.');
++  const headers = new Headers({ 'content-type': 'application/json', 'Idempotency-Key': wallet?.requestId ?? crypto.randomUUID() });
+   if (key) {
+     if (!key.consent || !key.value.trim()) throw new Error('Confirm the personal key before submitting.');
+     headers.set('X-Video-Key', key.value.trim());
+@@ -220,21 +224,24 @@ export async function createJob(
+   kind: JobKind,
+   features: FeatureFlag[] = [],
+   key?: PersonalKey,
++  wallet?: WalletConfirmation,
+ ): Promise<{ id: string }> {
+   const r = await fetch('/api/generate', {
+     method: 'POST',
+-    headers: videoHeaders(key), redirect: 'error',
+-    body: JSON.stringify({ url, kind, features, personal_provider: key?.provider, personal_consent: key?.consent }),
++    headers: videoHeaders(key, wallet), redirect: 'error',
++    body: JSON.stringify({ url, kind, features, personal_provider: key?.provider, personal_consent: key?.consent,
++      wallet_quote_paise: wallet?.paise, wallet_consent: !!wallet }),
+   });
+   if (!r.ok) throw new Error(await apiErrorMessage(r, 'Could not start generation.'));
+   return r.json();
+ }
+ 
+-export async function createNewEngineJob(url: string, key?: PersonalKey): Promise<{ id: string }> {
++export async function createNewEngineJob(url: string, key?: PersonalKey, wallet?: WalletConfirmation): Promise<{ id: string }> {
+   const r = await fetch('/api/new/generate', {
+     method: 'POST',
+-    headers: videoHeaders(key), redirect: 'error',
+-    body: JSON.stringify({ url, personal_provider: key?.provider, personal_consent: key?.consent }),
++    headers: videoHeaders(key, wallet), redirect: 'error',
++    body: JSON.stringify({ url, personal_provider: key?.provider, personal_consent: key?.consent,
++      wallet_quote_paise: wallet?.paise, wallet_consent: !!wallet }),
+   });
+   if (!r.ok) {
+     throw new Error(await apiErrorMessage(r, 'Could not start the new engine.'));
+@@ -289,7 +296,7 @@ export async function getJob(id: string): Promise<Job> {
+ }
+ 
+ export type Me = {
+-  video_plan?: { limit: number; remaining: number; max_seconds: number; providers: PersonalKey['provider'][] } | null;
++  video_plan?: { limit: number; remaining: number; max_seconds: number; wallet_enabled: boolean; providers: PersonalKey['provider'][] } | null;
+   free_beta?: boolean;
+   id: string;
+   email: string;
