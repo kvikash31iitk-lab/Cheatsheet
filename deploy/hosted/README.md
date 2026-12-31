@@ -38,3 +38,7 @@ before deploying.
 ## Cheetsheet Pro
 
 [Pro membership and verification](pro-membership/README.md) cover the 30-day plan, extra video minutes, free allowance, personal keys and updated sample invoice. Public release and real payment collection remain on HOLD.
+
+## Public registration
+
+[Google registration and verification](public-registration/README.md) opens account creation. Generation still requires an invitation and checkout remains closed.

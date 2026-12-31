@@ -1,0 +1,50 @@
+{
+  "api/main.py": {
+    "after": "1c734544e5a92bc9be6bb9f2aa4f4abd81f99b9e93d78f33164473c266d365df",
+    "before": "0d18a924f9e253e05bcf568ebb5bdee0081d79efe95caedfca3c69638563cf57"
+  },
+  "web/app/about/page.tsx": {
+    "after": "adaae7dd04da8919b3da4659a7278e3fed12c91b5e56cb6964b3e8e334ccaa30",
+    "before": "deaf0531c57ec0181c602061efb66e1baca2e69cfe3186551585b9079024415c"
+  },
+  "web/app/login/GoogleSignInButton.tsx": {
+    "after": "c28a97f1ac945f721a6dd311de8f008e3c6c8b3edefcb719ab7554a21a29aec0",
+    "before": "87386f3a96de139bc98f5d1a011e19bb2b0175a521baaeabda14281099e82c9b"
+  },
+  "web/app/login/page.tsx": {
+    "after": "fec02f19e660f263bcb3d07943a5c6319bf74c3fae2857f4fa14170b10126e86",
+    "before": "4257619241b18cb287a0706a268c31e8502cd3520978ba07ef768e69519f567d"
+  },
+  "web/app/page.tsx": {
+    "after": "e3a9c293f170a816590787a24313b161a7d1be43e010a8f0a02f19f389690a96",
+    "before": "271b80fceca486cffe9e349dedde5a148bafe221c135e875a4e6b36c6333adb1"
+  },
+  "web/app/pricing/page.tsx": {
+    "after": "9bf0c49d33d6e7d0f842836d5f35753069efcfe4590a57b297d35bb0db064fd9",
+    "before": "9e6c7eea9de389612ca532f68b496b65104ad7526c8f395b04bd2a33d1723bdf"
+  },
+  "web/app/privacy/page.tsx": {
+    "after": "7d65b1351f1b4ccfc2311c8f2e9104b0061cdfecbdf95584d9dc0889d961ed67",
+    "before": "51ec0c35ddeefdf14748af48ece52584f4b6a104b7dc01b045758a9f86635640"
+  },
+  "web/app/register/page.tsx": {
+    "after": "8e5a4bc2c90215a88dc14508dddb8ff9495b2a531f62bcdf1005a026bcc51001",
+    "before": null
+  },
+  "web/app/terms/page.tsx": {
+    "after": "c1bb42f3d9d055ff28d139ea84384a632e5537fd05de7dfd4d9a39dde9134aba",
+    "before": "74b80a83933fb009f89241c544766a42ccf2580ff539d6165af9aef940bd9835"
+  },
+  "web/auth.ts": {
+    "after": "035251ebe9b177b36eb7287037ee1a36483c0c5aa393aee16ae412b00a1e4fdf",
+    "before": "0a4337204f19bd50b373b9ab524813edee2d34ad1d46e694298d0dd9d9c1ed5b"
+  },
+  "web/components/site-info.tsx": {
+    "after": "20e245449f4f0fbe9e5b6a0d637f0fa412a8ab6649512a91affceb4803a015ef",
+    "before": "b055b8cc2babe9c651e7fda320192b45d59c84d0be99a2374f5f8d7cc09a2d9a"
+  },
+  "web/lib/registration.ts": {
+    "after": "9d4cccc978f364e0e49d24268b96f479cda647ee7f1f2c5b3f532abc900a12a7",
+    "before": null
+  }
+}

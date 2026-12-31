@@ -1,0 +1,1 @@
+"""Hosted Cheetsheet integration checks."""
